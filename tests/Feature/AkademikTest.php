@@ -30,7 +30,7 @@ class AkademikTest extends TestCase
         return $siswa;
     }
 
-    public function test_whitelisted_mapel_teacher_can_create_and_edit_academics(): void
+    public function test_whitelisted_teacher_can_manage_own_tasks_but_only_the_owner_schedules_exams_and_classes(): void
     {
         $kelas = KelasMapel::factory()->create();
         $guru = Guru::factory()->create();
@@ -41,8 +41,12 @@ class AkademikTest extends TestCase
         $data = ['judul' => 'Latihan', 'jenis' => 'pr', 'deadline' => now()->addDay()->toDateTimeString(), 'guru_id' => $kelas->guru_pembuat_id];
         $id = $this->postJson($base.'/tugas', $data)->assertCreated()->assertJsonPath('data.guru_id', $guru->id)->json('data.id');
         $this->patchJson($base.'/tugas/'.$id, [...$data, 'judul' => 'Latihan baru'])->assertOk()->assertJsonPath('data.judul', 'Latihan baru');
-        $this->postJson($base.'/ujian', ['jenis_ujian' => 'UH', 'judul' => 'Ulangan', 'tanggal' => '2026-10-01'])->assertCreated();
-        $this->postJson($base.'/jadwal', ['hari' => 'senin', 'jam_mulai' => '08:00', 'jam_selesai' => '09:00'])->assertCreated();
+        $exam = ['jenis_ujian' => 'UH', 'judul' => 'Ulangan', 'tanggal' => '2026-10-01'];
+        $schedule = ['hari' => 'senin', 'jam_mulai' => '08:00', 'jam_selesai' => '09:00'];
+        $this->postJson($base.'/ujian', $exam)->assertForbidden();
+        $this->postJson($base.'/jadwal', $schedule)->assertForbidden();
+        $this->actingAs($kelas->pembuat->user)->postJson($base.'/ujian', $exam)->assertCreated();
+        $this->postJson($base.'/jadwal', $schedule)->assertCreated();
         $this->postJson($base.'/jadwal', ['hari' => 'senin', 'jam_mulai' => '09:00', 'jam_selesai' => '08:00'])->assertUnprocessable();
         $this->assertDatabaseHas('notifikasi', ['user_id' => $siswa->user_id, 'tipe' => 'tugas']);
     }
