@@ -49,7 +49,9 @@ Route::prefix('v1')->middleware(['web', 'auth', EnsureActiveAccount::class])->gr
         Route::get('whitelist', [WhitelistGuruKelasController::class, 'index']);
         Route::post('whitelist', [WhitelistGuruKelasController::class, 'store']);
         Route::get('anggota', [AnggotaKelasController::class, 'index']);
+        Route::post('anggota', [AnggotaKelasController::class, 'add']);
         Route::patch('anggota/{anggota}', [AnggotaKelasController::class, 'update']);
+        Route::delete('anggota/{anggota}', [AnggotaKelasController::class, 'destroy']);
         Route::get('jadwal', [JadwalController::class, 'index']);
         Route::post('jadwal', [JadwalController::class, 'store']);
         Route::patch('jadwal/{jadwal}', [JadwalController::class, 'update']);
