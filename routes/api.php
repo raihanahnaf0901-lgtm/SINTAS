@@ -45,6 +45,7 @@ Route::prefix('v1')->middleware(['web', 'auth', EnsureActiveAccount::class])->gr
     Route::prefix('kelas-mapel/{kelasMapel}')->group(function (): void {
         Route::get('/', [KelasMapelController::class, 'show']);
         Route::patch('/', [KelasMapelController::class, 'update']);
+        Route::delete('/', [KelasMapelController::class, 'destroy']);
         Route::get('whitelist', [WhitelistGuruKelasController::class, 'index']);
         Route::post('whitelist', [WhitelistGuruKelasController::class, 'store']);
         Route::get('anggota', [AnggotaKelasController::class, 'index']);

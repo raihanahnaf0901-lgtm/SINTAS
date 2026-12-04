@@ -7,6 +7,7 @@ use App\Http\Requests\UpdateKelasMapelRequest;
 use App\Models\Guru;
 use App\Models\KelasMapel;
 use App\Models\Mapel;
+use App\Services\AcademicAccess;
 use App\Services\SchoolContext;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -17,6 +18,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
 class KelasMapelController extends Controller
 {
@@ -76,6 +78,9 @@ class KelasMapelController extends Controller
             $kelas = KelasMapel::query()->lockForUpdate()->findOrFail($kelasMapel->id);
             Gate::authorize('update', $kelas);
             $data = $request->safe()->except('regenerate_invite');
+            if (($data['status'] ?? null) === 'arsip' && $kelas->status !== 'arsip') {
+                Gate::authorize('delete', $kelas);
+            }
             if ($request->boolean('regenerate_invite')) {
                 $data['invite_token'] = Str::random(48);
             }
@@ -83,6 +88,13 @@ class KelasMapelController extends Controller
         });
 
         return response()->json(['data' => $this->ownerData($kelasMapel->refresh())]);
+    }
+
+    public function destroy(KelasMapel $kelasMapel, AcademicAccess $access): HttpResponse
+    {
+        $access->write($kelasMapel, fn (KelasMapel $kelas) => $kelas->update(['status' => 'arsip']), 'delete');
+
+        return response()->noContent();
     }
 
     private function ownerData(KelasMapel $kelas): array
