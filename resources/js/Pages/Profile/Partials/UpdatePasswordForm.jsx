@@ -1,4 +1,5 @@
 import Icon from '@/Components/Icon';
+import PasswordStrength, { passwordStrengthHint } from '@/Components/PasswordStrength';
 import { Field, Notice } from '@/Pages/Auth/Partials/AuthFields';
 import { useForm } from '@inertiajs/react';
 
@@ -18,7 +19,8 @@ export default function UpdatePasswordForm({ className = '' }) {
             </div>
             <form onSubmit={submit} className="mt-5 space-y-4" aria-busy={form.processing}>
                 <Field label="Password saat ini" field="current_password" type="password" form={form} disabled={form.processing} autoComplete="current-password" />
-                <Field label="Password baru" field="password" type="password" form={form} disabled={form.processing} autoComplete="new-password" minLength={8} hint="Minimal 8 karakter. Pilih password yang hanya kamu ketahui." />
+                <Field label="Password baru" field="password" type="password" form={form} disabled={form.processing} autoComplete="new-password" minLength={8} hint={passwordStrengthHint} />
+                <PasswordStrength password={form.data.password} />
                 <Field label="Ulangi password baru" field="password_confirmation" type="password" form={form} disabled={form.processing} autoComplete="new-password" minLength={8} />
                 <button type="submit" className="button-primary" disabled={form.processing}>{form.processing ? 'Menyimpan...' : 'Perbarui password'}</button>
                 <Notice>{form.recentlySuccessful && 'Password berhasil diperbarui.'}</Notice>

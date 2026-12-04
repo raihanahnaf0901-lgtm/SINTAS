@@ -21,9 +21,17 @@ class ProfileController extends Controller
      */
     public function edit(Request $request): Response
     {
+        $user = $request->user();
+        $memberships = $user->role === 'guru'
+            ? $user->guru?->keanggotaanSekolah()->whereIn('status', ['pending', 'diterima'])
+                ->with('sekolah:id,nama_sekolah,npsn,alamat')->orderBy('id')->get()
+            : null;
+
         return Inertia::render('Profile/Edit', [
-            'siswa' => $request->user()->siswa,
-            'mustVerifyEmail' => $request->user() instanceof MustVerifyEmail,
+            'siswa' => $user->siswa,
+            'schools' => $memberships?->where('status', 'diterima')->pluck('sekolah')->values() ?? [],
+            'pendingSchool' => $memberships?->firstWhere('status', 'pending')?->sekolah->nama_sekolah,
+            'mustVerifyEmail' => $user instanceof MustVerifyEmail,
             'status' => session('status'),
         ]);
     }

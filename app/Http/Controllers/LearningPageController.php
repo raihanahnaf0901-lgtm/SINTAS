@@ -9,6 +9,7 @@ use App\Models\PengumpulanTugas;
 use App\Models\Tugas;
 use App\Services\LearningData;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
@@ -16,11 +17,14 @@ use Inertia\Response;
 
 class LearningPageController extends Controller
 {
-    public function dashboard(Request $request, LearningData $learning): Response
+    public function dashboard(Request $request, LearningData $learning): Response|RedirectResponse
     {
         $user = $request->user();
         if ($user->role !== 'guru') {
             return Inertia::render('Dashboard', $learning->dashboard($user));
+        }
+        if (! $user->guru?->keanggotaanSekolah()->whereIn('status', ['pending', 'diterima'])->exists()) {
+            return to_route('profile.edit')->withFragment('sekolah-mengajar');
         }
         $rooms = KelasMapel::query()->accessibleTo($user)->where('status', 'aktif');
         $roomIds = (clone $rooms)->select('id');

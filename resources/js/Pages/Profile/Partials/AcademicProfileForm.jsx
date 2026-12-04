@@ -42,7 +42,7 @@ export default function AcademicProfileForm({ siswa }) {
             {!isVerified && <p className="mt-4 text-sm text-amber-800">Verifikasi email di bagian informasi akun terlebih dahulu untuk mengubah identitas siswa.</p>}
             <form onSubmit={submit} className="mt-5 space-y-4" aria-busy={busy}>
                 <fieldset disabled={busy || !isVerified} className="space-y-4">
-                    <Field label="NIS" field="nis" form={form} maxLength={20} hint="Gunakan nomor induk siswa yang diberikan sekolah." />
+                    <Field label="NIS" field="nis" form={form} inputMode="numeric" maxLength={20} hint="Gunakan nomor induk siswa yang diberikan sekolah." />
                     <Field label="NISN (opsional)" field="nisn" form={form} required={false} inputMode="numeric" pattern="[0-9]{10}" maxLength={10} hint="Nomor induk siswa nasional terdiri dari 10 digit." />
                     <Field label="Username (opsional)" field="username" form={form} required={false} minLength={3} maxLength={100} pattern="[A-Za-z0-9_-]+" autoComplete="nickname" hint="Huruf, angka, garis bawah, atau tanda hubung; minimal 3 karakter." />
                     <Field label="Kelas siswa" field="kelas_siswa" form={form} required={false} maxLength={255} placeholder="Contoh: X PPLG 1" hint="Ketik nama kelasmu sesuai data sekolah." />
