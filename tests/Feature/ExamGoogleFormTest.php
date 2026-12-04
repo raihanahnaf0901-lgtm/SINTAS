@@ -232,8 +232,7 @@ class ExamGoogleFormTest extends TestCase
         $kelas = KelasMapel::factory()->create();
         $student = $this->member($kelas);
         $pending = $this->member($kelas, 'pending');
-        $teacher = Guru::factory()->create();
-        $kelas->whitelist()->create(['guru_id' => $teacher->id, 'ditambahkan_oleh' => $kelas->guru_pembuat_id, 'status' => 'aktif']);
+        $teacher = $kelas->pembuat;
         $semesterExam = Ujian::factory()->create(['kelas_mapel_id' => $kelas->id, 'jenis_ujian' => 'US', 'tanggal' => '2026-10-02']);
         $base = '/api/v1/kelas-mapel/'.$kelas->id;
         $this->actingAs($teacher->user);

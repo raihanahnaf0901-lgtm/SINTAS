@@ -41,7 +41,7 @@ export function ExamFormLink({ url }) {
         : formUrl.hostname === 'docs.google.com' && /^\/forms\/(?:u\/\d+\/)?d\/(?:e\/)?[A-Za-z0-9_-]+\/viewform\/?$/.test(formUrl.pathname);
     if (formUrl.protocol !== 'https:' || formUrl.username || formUrl.password || formUrl.port || !isResponderLink) return null;
 
-    return <a href={formUrl.href} target="_blank" rel="noopener noreferrer" className="inline-flex self-start items-center gap-2 rounded-xl bg-indigo-50 px-4 py-3 text-sm font-bold text-indigo-700 hover:bg-indigo-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2">Buka soal di Google Form<span className="sr-only"> (tab baru)</span></a>;
+    return <a href={formUrl.href} target="_blank" rel="noopener noreferrer" className="inline-flex self-start items-center gap-2 rounded-xl bg-teal-50 px-4 py-3 text-sm font-bold text-teal-700 hover:bg-teal-100 focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2">Buka soal di Google Form<span className="sr-only"> (tab baru)</span></a>;
 }
 
 export function ExamStudentAssessment({ student, exam, base, canManage, editing, editorOpen, onEdit, onCancel, onSaved }) {
@@ -85,8 +85,8 @@ export function ExamCard({ item, path, permissions, canManage, editorOpen, onEdi
 
     return <article className="surface flex flex-col gap-4 p-5 sm:p-6">
         <div className="flex items-start gap-4">
-            <span className="rounded-xl bg-indigo-50 p-3 text-indigo-700"><Icon name="clipboard" /></span>
-            <div className="flex min-w-0 flex-1 flex-col gap-2"><span className="text-xs font-bold uppercase tracking-wide text-indigo-700">{examNames[item.jenis_ujian] || item.jenis_ujian}</span><h3 className="break-words text-base font-bold text-slate-900">{item.judul}</h3><p className="text-sm text-slate-500">{formatDate(item.tanggal)}</p></div>
+            <span className="rounded-xl bg-gold/25 p-3 text-slate-800"><Icon name="clipboard" /></span>
+            <div className="flex min-w-0 flex-1 flex-col gap-2"><span className="text-xs font-bold uppercase tracking-wide text-teal-700">{examNames[item.jenis_ujian] || item.jenis_ujian}</span><h3 className="break-words text-base font-bold text-slate-900">{item.judul}</h3><p className="text-sm text-slate-500">{formatDate(item.tanggal)}</p></div>
         </div>
         {item.keterangan && <p className="whitespace-pre-wrap break-words text-sm leading-6 text-slate-600">{item.keterangan}</p>}
         <ExamFormLink url={item.google_form_url} />
