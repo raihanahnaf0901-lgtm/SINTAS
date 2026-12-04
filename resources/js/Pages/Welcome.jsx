@@ -4,32 +4,31 @@ import { Head, Link } from '@inertiajs/react';
 
 export default function Welcome() {
     return (
-        <div className="flex min-h-screen w-full min-w-0 flex-col bg-[#F5F7F9]">
+        <div className="welcome-page glass-canvas relative isolate flex min-h-[100svh] min-w-0 flex-col overflow-hidden bg-bone text-teal-950">
             <Head title="Selamat datang di SINTAS" />
-            <header className="border-b border-slate-200/80 bg-white">
-                <nav aria-label="Navigasi utama" className="mx-auto flex w-full min-w-0 max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-5 sm:px-8">
-                    <Link href={route('home')} className="min-w-0 max-w-full"><Brand /></Link>
-                    <Link href={route('login')} className="ml-auto shrink-0 rounded-xl px-3 py-2 text-sm font-bold text-teal-700 transition hover:bg-teal-50 sm:px-4">Masuk</Link>
+            <header className="glass-nav glass-header relative isolate border-b border-white/60">
+                <nav aria-label="Navigasi utama" className="mx-auto flex min-h-[70px] max-w-6xl items-center justify-between gap-2 px-4 sm:px-6">
+                    <Link href={route('home')} className="min-w-0"><Brand /></Link>
+                    <Link href={route('login')} viewTransition className="inline-flex min-h-11 shrink-0 items-center rounded-xl px-3 text-base font-extrabold text-teal-900 transition-colors hover:bg-beige/40">Masuk</Link>
                 </nav>
             </header>
-            <main className="mx-auto flex w-full min-w-0 max-w-6xl flex-1 items-center px-4 py-10 sm:px-8 sm:py-16">
-                <section className="hero-pattern relative grid w-full min-w-0 grid-cols-1 items-center gap-10 rounded-3xl bg-[#142E36] p-5 text-white sm:p-10 lg:grid-cols-[minmax(0,1fr)_280px] lg:p-14">
-                    <div className="relative z-10 min-w-0 [overflow-wrap:anywhere]">
-                        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-200">Selamat datang di SINTAS</p>
-                        <h1 className="mt-5 text-2xl font-extrabold leading-tight tracking-tight sm:text-4xl lg:text-5xl">Belajar lebih terarah.<br /><span className="text-teal-200">Mulai dari sini.</span></h1>
-                        <p className="mt-6 max-w-lg text-sm leading-7 text-slate-300">Masuk ke akunmu untuk melihat tugas, ujian, mata pelajaran, dan progres belajar. Semua informasi belajarmu tersedia setelah login.</p>
-                        <Link href={route('login')} className="mt-8 flex w-full min-w-0 items-center justify-center gap-2 rounded-xl bg-white px-3 py-3.5 text-sm font-bold text-teal-900 transition hover:bg-teal-50 sm:inline-flex sm:w-auto sm:gap-3 sm:px-5"><span className="min-w-0">Masuk untuk melanjutkan</span><Icon name="arrow" className="h-4 w-4 shrink-0" /></Link>
-                        <p className="mt-4 text-xs leading-6 text-slate-300">Gunakan akun siswa, guru, atau admin yang sudah terdaftar.</p>
+            <main className="relative mx-auto flex w-full max-w-6xl flex-1 items-center px-4 pb-8 pt-10 sm:px-6 sm:pb-10 sm:pt-14">
+                <section className="welcome-hero hero-pattern grid w-full min-w-0 items-center gap-6 rounded-3xl px-5 py-8 sm:rounded-[2rem] sm:px-10 sm:py-11 md:grid-cols-[minmax(0,1fr)_minmax(0,0.48fr)] md:gap-8 lg:grid-cols-[minmax(0,1fr)_280px] lg:px-[4.375rem] lg:py-[3.25rem]">
+                    <div className="relative z-10 min-w-0">
+                        <p className="text-[0.7rem] font-extrabold uppercase tracking-[0.18em]">Selamat datang di SINTAS</p>
+                        <h1 className="mt-4 text-[clamp(1.875rem,5.25vw,2.875rem)] font-extrabold leading-[1.07] tracking-tight">Belajar lebih terarah.<br /><span className="hero-accent">Mulai dari sini.</span></h1>
+                        <p className="mt-5 max-w-[35rem] text-sm leading-relaxed sm:text-base">Masuk ke akunmu untuk melihat tugas, ujian, mata pelajaran, dan progres belajar. Semua informasi belajarmu tersedia setelah login.</p>
+                        <Link href={route('login')} viewTransition className="mt-6 inline-flex min-h-[52px] w-full items-center justify-center gap-3 rounded-xl bg-bone/90 px-4 py-3 text-sm font-extrabold text-teal-950 shadow-sm transition-colors hover:bg-gold focus-visible:outline-bone sm:w-auto sm:px-6 sm:text-base">
+                            <span>Masuk untuk melanjutkan</span><Icon name="arrow" className="h-5 w-5 shrink-0" />
+                        </Link>
+                        <p className="mt-3 text-xs leading-relaxed sm:text-sm">Gunakan akun siswa, guru, atau admin yang sudah terdaftar.</p>
                     </div>
-                    <div aria-hidden="true" className="relative hidden aspect-square items-center justify-center lg:flex">
-                        <div className="absolute inset-0 rounded-full border border-teal-200/15" />
-                        <div className="absolute inset-7 rounded-full border border-teal-200/20 bg-teal-200/5" />
-                        <span className="flex h-32 w-32 -rotate-6 items-center justify-center rounded-3xl border border-teal-200/20 bg-teal-200/10 text-teal-200"><Icon name="book" className="h-16 w-16" /></span>
-                        <span className="absolute bottom-8 right-7 flex h-16 w-16 rotate-12 items-center justify-center rounded-2xl bg-[#F4C77D] text-amber-950"><Icon name="lock" className="h-8 w-8" /></span>
+                    <div className="mx-auto w-36 sm:w-44 md:w-full">
+                        <Brand light featured />
                     </div>
                 </section>
             </main>
-            <footer className="px-5 pb-7 text-center text-xs text-slate-500">SINTAS · Teman belajar setiap hari</footer>
+            <footer className="relative px-5 pb-6 pt-2 text-center text-xs font-medium text-teal-900 sm:pb-9 sm:text-sm">SINTAS · Teman belajar setiap hari</footer>
         </div>
     );
 }
