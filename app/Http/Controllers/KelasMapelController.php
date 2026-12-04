@@ -25,11 +25,14 @@ class KelasMapelController extends Controller
     public function index(Request $request): JsonResponse
     {
         Gate::authorize('viewAny', KelasMapel::class);
-        $rooms = KelasMapel::query()->accessibleTo($request->user())
+        $user = $request->user();
+        $rooms = KelasMapel::query()->accessibleTo($user)
+            ->when($request->query('section') === 'nilai' && $user->role === 'guru',
+                fn (Builder $query) => $query->where('guru_pembuat_id', $user->guru->id))
             ->with(['mapel', 'pembuat:id,nama_lengkap,gelar'])
             ->withCount(['anggota' => fn (Builder $q) => $q->where('status', 'diterima')])
             ->orderByDesc('id')->paginate(20);
-        $pending = $request->user()->siswa?->anggotaKelas()
+        $pending = $user->siswa?->anggotaKelas()
             ->whereIn('status', ['pending', 'ditolak'])->with('kelasMapel.mapel')->latest()->get() ?? [];
 
         return response()->json(['data' => $rooms, 'permintaan' => $pending]);
