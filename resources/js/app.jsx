@@ -1,6 +1,7 @@
 import '../css/app.css';
 import './bootstrap';
 
+import SmoothScroll from '@/Components/SmoothScroll';
 import { createInertiaApp } from '@inertiajs/react';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { createRoot } from 'react-dom/client';
@@ -17,9 +18,13 @@ createInertiaApp({
     setup({ el, App, props }) {
         const root = createRoot(el);
 
-        root.render(<App {...props} />);
+        root.render(
+            <SmoothScroll>
+                <App {...props} />
+            </SmoothScroll>,
+        );
     },
     progress: {
-        color: '#4B5563',
+        color: 'var(--sintas-primary)',
     },
 });
