@@ -49,9 +49,4 @@ class Sekolah extends Model
     {
         return $this->hasMany(PembayaranSekolah::class);
     }
-
-    public function hasActiveSubscription(): bool
-    {
-        return $this->status === 'aktif' && $this->subscription_ends_at?->isFuture() === true;
-    }
 }

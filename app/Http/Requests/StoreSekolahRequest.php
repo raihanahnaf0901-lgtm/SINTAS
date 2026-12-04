@@ -19,7 +19,6 @@ class StoreSekolahRequest extends FormRequest
             'nama_sekolah' => ['required', 'string', 'max:255'],
             'npsn' => ['required', 'digits:8', Rule::unique('sekolah', 'npsn')],
             'alamat' => ['nullable', 'string', 'max:2000'],
-            'plan_code' => ['required', 'string', Rule::in(array_keys(config('school-subscriptions.plans', [])))],
         ];
     }
 
@@ -28,7 +27,6 @@ class StoreSekolahRequest extends FormRequest
         return [
             'npsn.unique' => 'Sekolah dengan NPSN ini sudah didaftarkan. Mintalah kode sekolah kepada adminnya.',
             'npsn.digits' => 'NPSN harus terdiri dari 8 angka.',
-            'plan_code.in' => 'Paket langganan belum tersedia atau tidak valid.',
         ];
     }
 }

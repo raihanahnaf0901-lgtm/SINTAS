@@ -66,7 +66,7 @@ class LearningPageController extends Controller
 
     public function masterData(): Response
     {
-        Gate::authorize('create', KelasMapel::class);
+        Gate::authorize('manageSchoolReferences', KelasMapel::class);
 
         return Inertia::render('MasterData');
     }

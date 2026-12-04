@@ -26,7 +26,6 @@ Route::prefix('v1')->middleware(['web', 'auth', EnsureActiveAccount::class])->gr
     Route::post('sekolah', [SekolahController::class, 'store'])->middleware('throttle:5,1');
     Route::post('sekolah/gabung', [SekolahController::class, 'join'])->middleware('throttle:10,1');
     Route::delete('sekolah/permintaan', [SekolahController::class, 'cancel'])->middleware('throttle:10,1');
-    Route::post('sekolah/{sekolah}/pembayaran', [PembayaranSekolahController::class, 'store'])->middleware('throttle:5,1');
     Route::post('pembayaran-sekolah/{pembayaran}/sinkronisasi', [PembayaranSekolahController::class, 'synchronize'])->middleware('throttle:10,1');
     Route::get('admin-sekolah', [AdminSekolahController::class, 'index']);
     Route::patch('admin-sekolah/anggota/{anggota}', [AdminSekolahController::class, 'review']);

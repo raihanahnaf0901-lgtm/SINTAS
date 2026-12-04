@@ -46,7 +46,7 @@ class MasterDataController extends Controller
 
     public function mapel(Request $request): JsonResponse
     {
-        Gate::authorize('create', KelasMapel::class);
+        Gate::authorize('manageSchoolReferences', KelasMapel::class);
         $data = $request->validate(['nama_mapel' => ['required', 'string', 'max:255']]);
 
         return response()->json(['data' => Mapel::query()->create($data)], 201);
@@ -54,7 +54,7 @@ class MasterDataController extends Controller
 
     public function kelas(Request $request): JsonResponse
     {
-        Gate::authorize('create', KelasMapel::class);
+        Gate::authorize('manageSchoolReferences', KelasMapel::class);
         $data = $request->validate(['nama_kelas' => ['required', 'string', 'max:255'],
             'tahun_ajaran' => ['required', 'string', 'max:20']]);
 

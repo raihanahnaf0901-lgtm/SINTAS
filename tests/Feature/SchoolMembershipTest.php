@@ -16,68 +16,80 @@ class SchoolMembershipTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_new_teacher_can_open_school_onboarding_but_not_admin_or_create_class(): void
+    public function test_new_teacher_can_create_class_without_school_onboarding_or_admin_access(): void
     {
         $guru = Guru::factory()->create();
 
         $this->actingAs($guru->user)->get('/data-sekolah')->assertInertia(fn (Assert $page) => $page
-            ->component('School')->where('auth.canCreateClass', false)->where('auth.isSchoolAdmin', false));
+            ->component('School')->where('auth.canCreateClass', true)->where('auth.isSchoolAdmin', false));
         $this->get('/admin-sekolah')->assertForbidden();
+        $this->get('/dashboard')->assertRedirect(route('profile.edit').'#sekolah-mengajar');
+        $this->get('/profile')->assertInertia(fn (Assert $page) => $page
+            ->component('Profile/Edit')->has('schools', 0)->where('pendingSchool', null));
         $this->getJson('/api/v1/sekolah')->assertJsonPath('membership', null);
-        $this->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Matematika'])->assertUnprocessable();
-        $this->assertDatabaseCount('kelas_mapel', 0);
+        $id = $this->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Matematika'])
+            ->assertCreated()->assertJsonPath('data.sekolah_id', null)->json('data.id');
+        $this->assertDatabaseHas('kelas_mapel', ['id' => $id, 'sekolah_id' => null, 'guru_pembuat_id' => $guru->id]);
+        $this->assertDatabaseCount('sekolah', 0);
     }
 
-    public function test_registration_creates_pending_school_and_uses_server_plan_price_not_client_price(): void
+    public function test_registration_activates_school_and_founder_without_midtrans(): void
     {
         Http::preventStrayRequests();
-        config(['school-subscriptions.server_key' => 'SB-test-key', 'school-subscriptions.sandbox' => true,
-            'school-subscriptions.plans' => ['test' => ['name' => 'Paket uji', 'amount' => 10000, 'duration_days' => 30]]]);
-        Http::fake(['https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::response([
-            'token' => 'test-token', 'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/test-token',
-        ])]);
+        Http::fake();
+        config(['school-subscriptions.server_key' => null]);
         $guru = Guru::factory()->create();
 
         $response = $this->actingAs($guru->user)->postJson('/api/v1/sekolah', [
-            'nama_sekolah' => 'SMK Contoh', 'npsn' => '01234567', 'plan_code' => 'test',
-            'status' => 'aktif', 'admin_guru_id' => 999, 'amount' => 1, 'role' => 'admin_sekolah',
-        ])->assertCreated()->assertJsonPath('data.status', 'pending')->assertJsonPath('payment.amount', 10000);
+            'nama_sekolah' => 'SMK Contoh', 'npsn' => '01234567', 'alamat' => 'Jl. Sekolah 1',
+            'status' => 'nonaktif', 'admin_guru_id' => 999, 'amount' => 1,
+        ])->assertCreated()->assertJsonPath('data.status', 'aktif')->assertJsonMissingPath('payment');
 
-        $this->assertDatabaseHas('sekolah', ['id' => $response->json('data.id'), 'admin_guru_id' => $guru->id, 'status' => 'pending']);
-        $this->assertDatabaseHas('keanggotaan_sekolah', ['guru_id' => $guru->id, 'status' => 'pending']);
-        $this->assertFalse($guru->user->fresh()->hasRole('admin_sekolah'));
-        Http::assertSent(fn ($request) => $request['transaction_details']['gross_amount'] === 10000);
-        $this->postJson('/api/v1/sekolah', [
-            'nama_sekolah' => 'Sekolah kedua', 'npsn' => '11111111', 'plan_code' => 'test',
-        ])->assertCreated()->assertJsonPath('payment.amount', 10000);
-        $this->assertDatabaseCount('sekolah', 2);
-        $this->assertDatabaseCount('keanggotaan_sekolah', 2);
-    }
-
-    public function test_registration_is_blocked_when_payment_is_not_configured(): void
-    {
-        Http::preventStrayRequests();
-        config(['school-subscriptions.server_key' => '',
-            'school-subscriptions.plans' => ['test' => ['name' => 'Paket uji', 'amount' => 10000, 'duration_days' => 30]]]);
-
-        $this->actingAs(Guru::factory()->create()->user)->postJson('/api/v1/sekolah', [
-            'nama_sekolah' => 'SMK Contoh', 'npsn' => '01234567', 'plan_code' => 'test',
-        ])->assertUnprocessable()->assertJsonValidationErrors('payment');
-
-        $this->assertDatabaseCount('sekolah', 0);
+        $schoolId = $response->json('data.id');
+        $this->assertDatabaseHas('sekolah', ['id' => $schoolId, 'admin_guru_id' => $guru->id, 'status' => 'aktif']);
+        $this->assertDatabaseHas('keanggotaan_sekolah', ['guru_id' => $guru->id, 'status' => 'diterima']);
+        $this->assertTrue($guru->user->fresh()->hasRole('admin_sekolah'));
+        $this->get('/profile')->assertInertia(fn (Assert $page) => $page->component('Profile/Edit')
+            ->where('schools.0.nama_sekolah', 'SMK Contoh')->where('schools.0.npsn', '01234567')
+            ->where('schools.0.alamat', 'Jl. Sekolah 1')->where('pendingSchool', null));
+        $this->get('/data-sekolah/referensi')->assertOk();
+        $this->get('/admin-sekolah')->assertOk();
+        $this->assertDatabaseCount('pembayaran_sekolah', 0);
         Http::assertNothingSent();
     }
 
-    public function test_school_registration_validates_identity_and_requires_configured_plan(): void
+    public function test_school_registration_validates_identity_and_prevents_duplicate_npsn(): void
     {
-        config(['school-subscriptions.plans' => []]);
-
+        $school = Sekolah::factory()->create(['npsn' => '01234567']);
         $this->actingAs(Guru::factory()->create()->user)->postJson('/api/v1/sekolah', [
-            'npsn' => '123', 'plan_code' => 'free',
-        ])->assertUnprocessable()->assertJsonValidationErrors(['nama_sekolah', 'npsn', 'plan_code'])
+            'npsn' => '123',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['nama_sekolah', 'npsn'])
             ->assertJsonPath('errors.npsn.0', 'NPSN harus terdiri dari 8 angka.');
+        $this->postJson('/api/v1/sekolah', [
+            'nama_sekolah' => 'Duplikat', 'npsn' => $school->npsn,
+        ])->assertUnprocessable()->assertJsonValidationErrors('npsn');
 
-        $this->assertDatabaseCount('sekolah', 0);
+        $this->assertDatabaseCount('sekolah', 1);
+    }
+
+    public function test_old_school_pending_payment_is_activated_without_approving_other_teachers(): void
+    {
+        $school = Sekolah::factory()->pending()->create();
+        $founder = KeanggotaanSekolah::factory()->for($school, 'sekolah')->create(['guru_id' => $school->admin_guru_id]);
+        $applicant = KeanggotaanSekolah::factory()->for($school, 'sekolah')->create();
+        $disabled = Sekolah::factory()->create(['status' => 'nonaktif']);
+        $class = KelasMapel::factory()->create(['guru_pembuat_id' => $school->admin_guru_id]);
+        $migration = require database_path('migrations/2026_12_03_014334_activate_schools_awaiting_subscription.php');
+        $migration->up();
+        $migration->up();
+
+        $this->assertSame('aktif', $school->refresh()->status);
+        $this->assertSame('diterima', $founder->refresh()->status);
+        $this->assertTrue($school->admin->user->isSchoolAdmin($school));
+        $this->assertSame('pending', $applicant->refresh()->status);
+        $this->assertSame('nonaktif', $disabled->refresh()->status);
+        $this->assertNull($class->refresh()->sekolah_id);
+        $this->assertDatabaseCount('pembayaran_sekolah', 0);
     }
 
     public function test_teacher_must_wait_for_owner_approval_then_can_create_school_class(): void
@@ -88,7 +100,13 @@ class SchoolMembershipTest extends TestCase
             'kode_sekolah' => strtolower($school->kode_sekolah), 'status' => 'diterima',
         ])->assertCreated()->assertJsonPath('data.status', 'pending');
         $memberId = $response->json('data.id');
-        $this->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Kelas belum boleh'])->assertForbidden();
+        $this->get('/profile')->assertInertia(fn (Assert $page) => $page
+            ->has('schools', 0)->where('pendingSchool', $school->nama_sekolah));
+        $this->get('/dashboard')->assertOk();
+        $this->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Kelas mandiri'])
+            ->assertCreated()->assertJsonPath('data.sekolah_id', null);
+        $this->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Kelas sekolah', 'sekolah_id' => $school->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('sekolah');
 
         $this->actingAs($school->admin->user)->patchJson('/api/v1/admin-sekolah/anggota/'.$memberId, [
             'status' => 'diterima',
@@ -99,6 +117,8 @@ class SchoolMembershipTest extends TestCase
         $this->actingAs($guru->user->fresh())->postJson('/api/v1/kelas-mapel', [
             'nama_kelas_mapel' => 'Matematika',
         ])->assertCreated()->assertJsonPath('data.sekolah_id', $school->id);
+        $this->get('/profile')->assertInertia(fn (Assert $page) => $page
+            ->where('schools.0.npsn', $school->npsn)->where('pendingSchool', null));
         $this->assertFalse($guru->user->fresh()->hasRole('admin_sekolah'));
     }
 
@@ -193,19 +213,16 @@ class SchoolMembershipTest extends TestCase
         $this->assertDatabaseHas('keanggotaan_sekolah', ['guru_id' => $accepted->id, 'status' => 'diterima']);
     }
 
-    public function test_expired_and_unpaid_schools_do_not_accept_join_requests(): void
+    public function test_active_school_accepts_join_requests_without_a_subscription_but_inactive_school_does_not(): void
     {
-        $this->freezeTime();
-        $expired = Sekolah::factory()->create(['subscription_ends_at' => now()->subSecond()]);
-        $pending = Sekolah::factory()->pending()->create();
-        $this->actingAs(Guru::factory()->create()->user);
-
-        foreach ([$expired, $pending] as $school) {
-            $this->postJson('/api/v1/sekolah/gabung', ['kode_sekolah' => $school->kode_sekolah])->assertUnprocessable()
-                ->assertJsonPath('errors.kode_sekolah.0', 'Kode sekolah tidak tersedia atau langganan sekolah belum aktif.');
-        }
-
-        $this->assertDatabaseCount('keanggotaan_sekolah', 0);
+        $active = Sekolah::factory()->create(['subscription_ends_at' => null]);
+        $disabled = Sekolah::factory()->create(['status' => 'nonaktif']);
+        $this->actingAs(Guru::factory()->create()->user)
+            ->postJson('/api/v1/sekolah/gabung', ['kode_sekolah' => $disabled->kode_sekolah])
+            ->assertUnprocessable()->assertJsonValidationErrors('kode_sekolah');
+        $this->postJson('/api/v1/sekolah/gabung', ['kode_sekolah' => $active->kode_sekolah])
+            ->assertCreated()->assertJsonPath('data.status', 'pending');
+        $this->assertDatabaseCount('keanggotaan_sekolah', 1);
     }
 
     public function test_students_and_guests_cannot_use_school_administration(): void

@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Models\KelasMapel;
 use App\Services\SchoolContext;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
@@ -14,11 +15,8 @@ class StoreKelasMapelRequest extends FormRequest
         if ($user?->status !== 'aktif' || $user->role !== 'guru' || $user->guru === null) {
             return false;
         }
-        $school = app(SchoolContext::class)->school($this);
 
-        return $school !== null
-            ? $user->isSchoolAdmin($school) || $user->guru->jenisDiSekolah($school->id) === 'guru_mapel'
-            : $user->guru->jenis_guru === 'guru_mapel' || $user->isSchoolAdmin();
+        return $user->can('create', KelasMapel::class);
     }
 
     public function rules(): array
@@ -43,10 +41,8 @@ class StoreKelasMapelRequest extends FormRequest
                         ->where('sekolah_id', $this->integer('sekolah_id'))->exists(), 403);
                 }
                 $school = app(SchoolContext::class)->school($this);
-                if ($school === null) {
-                    $validator->errors()->add('sekolah', 'Bergabung dan tunggu persetujuan sekolah sebelum membuat kelas.');
-                } elseif (! $school->hasActiveSubscription()) {
-                    $validator->errors()->add('sekolah', 'Langganan sekolah harus aktif sebelum membuat kelas baru.');
+                if ($this->filled('sekolah_id') && $school === null) {
+                    $validator->errors()->add('sekolah', 'Sekolah yang dipilih harus aktif dan keanggotaan Anda harus sudah diterima.');
                 }
             },
         ];

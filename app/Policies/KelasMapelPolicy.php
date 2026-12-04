@@ -20,16 +20,25 @@ class KelasMapelPolicy
 
     public function create(User $user, ?Sekolah $sekolah = null): bool
     {
+        if ($user->status !== 'aktif' || $user->role !== 'guru' || $user->guru === null) {
+            return false;
+        }
         $school = $sekolah ?? app(SchoolContext::class)->school(request());
 
-        return $school !== null && $school->hasActiveSubscription()
-            && $user->guru?->sekolahAktif($school->id) !== null
-            && ($user->isSchoolAdmin($school) || $this->isSubjectTeacher($user, $school->id));
+        return $school === null || ($school->status === 'aktif' && $user->guru->sekolahAktif($school->id) !== null);
     }
 
     public function view(User $user, KelasMapel $kelas): bool
     {
         return KelasMapel::query()->whereKey($kelas->id)->accessibleTo($user)->exists();
+    }
+
+    public function manageSchoolReferences(User $user): bool
+    {
+        $school = app(SchoolContext::class)->school(request());
+
+        return $school !== null && $this->create($user, $school)
+            && ($user->isSchoolAdmin($school) || $user->guru->jenisDiSekolah($school->id) === 'guru_mapel');
     }
 
     public function manageAcademic(User $user, KelasMapel $kelas): bool

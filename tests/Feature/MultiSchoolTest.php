@@ -7,7 +7,6 @@ use App\Models\KeanggotaanSekolah;
 use App\Models\KelasMapel;
 use App\Models\Sekolah;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -35,29 +34,22 @@ class MultiSchoolTest extends TestCase
         $this->getJson('/api/v1/sekolah')->assertJsonPath('membership.sekolah.id', $second->id);
     }
 
-    public function test_new_school_checkout_failure_preserves_paid_school_and_selects_new_pending_school(): void
+    public function test_registering_another_school_selects_it_and_preserves_first_school(): void
     {
-        Http::preventStrayRequests();
-        config(['school-subscriptions.server_key' => 'SB-test', 'school-subscriptions.sandbox' => true]);
-        Http::fake(['https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::response([], 503)]);
         $first = Sekolah::factory()->withAdmin()->create();
-        $expires = $first->subscription_ends_at->toDateTimeString();
+        $secondId = $this->actingAs($first->admin->user)->postJson('/api/v1/sekolah', [
+            'nama_sekolah' => 'Sekolah tambahan', 'npsn' => '87654321',
+        ])->assertCreated()->json('data.id');
 
-        $this->actingAs($first->admin->user)->postJson('/api/v1/sekolah', [
-            'nama_sekolah' => 'Sekolah tambahan', 'npsn' => '87654321', 'plan_code' => 'bulanan',
-        ])->assertUnprocessable()->assertJsonValidationErrors('payment');
-
-        $second = Sekolah::query()->where('npsn', '87654321')->firstOrFail();
         $this->getJson('/api/v1/sekolah')->assertJsonCount(2, 'memberships')
-            ->assertJsonPath('membership.sekolah.id', $second->id)
-            ->assertJsonPath('membership.sekolah.is_admin', false)
-            ->assertJsonPath('payments.0.amount', 75000)->assertJsonPath('payments.0.duration_months', 1);
-        $this->assertDatabaseHas('keanggotaan_sekolah', ['guru_id' => $first->admin_guru_id, 'sekolah_id' => $first->id, 'status' => 'diterima']);
-        $this->assertDatabaseHas('sekolah', ['id' => $first->id, 'status' => 'aktif', 'subscription_ends_at' => $expires]);
-        $this->get('/data-sekolah')->assertInertia(fn (Assert $page) => $page
-            ->where('auth.canCreateClass', false)->where('auth.isSchoolAdmin', false));
+            ->assertJsonPath('membership.sekolah.id', $secondId)->assertJsonPath('membership.sekolah.is_admin', true)
+            ->assertJsonMissingPath('payments');
+        $this->get('/profile')->assertInertia(fn (Assert $page) => $page->has('schools', 2)
+            ->where('schools.0.id', $first->id)->where('schools.1.id', $secondId));
         $this->postJson('/api/v1/sekolah/pilih', ['sekolah_id' => $first->id])->assertOk();
-        $this->getJson('/api/v1/sekolah')->assertJsonPath('membership.sekolah.is_admin', true)->assertJsonCount(0, 'payments');
+        $this->getJson('/api/v1/sekolah')->assertJsonPath('membership.sekolah.id', $first->id)
+            ->assertJsonPath('membership.sekolah.is_admin', true);
+        $this->assertDatabaseCount('pembayaran_sekolah', 0);
     }
 
     public function test_member_role_is_scoped_to_joined_school_and_does_not_remove_own_school_authority(): void
@@ -74,10 +66,11 @@ class MultiSchoolTest extends TestCase
 
         $this->actingAs($own->admin->user->fresh())->postJson('/api/v1/sekolah/pilih', ['sekolah_id' => $employer->id])->assertOk();
         $this->get('/data-sekolah')->assertInertia(fn (Assert $page) => $page
-            ->where('auth.schoolTeacherType', 'guru_piket')->where('auth.isSchoolAdmin', false)->where('auth.canCreateClass', false));
+            ->where('auth.schoolTeacherType', 'guru_piket')->where('auth.isSchoolAdmin', false)->where('auth.canCreateClass', true));
         $this->getJson('/api/v1/admin-sekolah')->assertForbidden();
         $this->postJson('/api/v1/kelas-mapel', ['sekolah_id' => $own->id, 'nama_kelas_mapel' => 'Kelas pemilik'])->assertCreated();
-        $this->postJson('/api/v1/kelas-mapel', ['sekolah_id' => $employer->id, 'nama_kelas_mapel' => 'Dilarang piket'])->assertForbidden();
+        $this->postJson('/api/v1/kelas-mapel', ['sekolah_id' => $employer->id, 'nama_kelas_mapel' => 'Kelas pengajar'])
+            ->assertCreated()->assertJsonPath('data.sekolah_id', $employer->id);
     }
 
     public function test_owner_can_join_one_external_school_without_replacing_owned_memberships(): void

@@ -39,11 +39,8 @@ class KelasMapelController extends Controller
             $guru = Guru::query()->lockForUpdate()->findOrFail($request->user()->guru->id);
             $request->user()->setRelation('guru', $guru);
             $school = app(SchoolContext::class)->school($request);
-            if ($school === null) {
-                throw ValidationException::withMessages(['sekolah' => 'Bergabung dan tunggu persetujuan sekolah sebelum membuat kelas.']);
-            }
-            if (! $school->hasActiveSubscription()) {
-                throw ValidationException::withMessages(['sekolah' => 'Langganan sekolah harus aktif sebelum membuat kelas baru.']);
+            if ($request->filled('sekolah_id') && $school === null) {
+                throw ValidationException::withMessages(['sekolah' => 'Sekolah yang dipilih harus aktif dan keanggotaan Anda harus sudah diterima.']);
             }
             Gate::authorize('create', [KelasMapel::class, $school]);
             $data = $request->validated();
@@ -53,7 +50,7 @@ class KelasMapelController extends Controller
 
             return KelasMapel::query()->create([
                 ...$data,
-                'sekolah_id' => $school->id,
+                'sekolah_id' => $school?->id,
                 'mapel_id' => $mapelId,
                 'guru_pembuat_id' => $guru->id,
             ]);
