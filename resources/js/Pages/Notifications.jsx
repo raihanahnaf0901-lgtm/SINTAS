@@ -8,7 +8,7 @@ export function notificationDestination(notification) {
     const kelasId = Number(notification.data?.kelas_mapel_id);
     if (!Number.isSafeInteger(kelasId) || kelasId < 1) return null;
     if (notification.tipe === 'keanggotaan_kelas' && notification.data.status !== 'diterima') return route('subjects.index');
-    const sections = { tugas: 'tugas', ujian: 'ujian', jadwal: 'jadwal', penilaian: 'nilai', rekap: 'rekap', permintaan_kelas: 'anggota' };
+    const sections = { tugas: 'tugas', ujian: 'ujian', jadwal: 'jadwal', penilaian: 'nilai', rekap: 'rekap', pengumuman: 'pengumuman', permintaan_kelas: 'anggota' };
     return route('subjects.section', { subject: kelasId, section: sections[notification.tipe] ?? 'tugas' });
 }
 
