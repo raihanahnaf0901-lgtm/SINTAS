@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\TugasController;
 use App\Http\Controllers\Auth\OtpAuthController;
 use App\Http\Controllers\JadwalController;
 use App\Http\Controllers\KelasMapelController;
+use App\Http\Controllers\KontenKelasController;
 use App\Http\Controllers\MasterDataController;
 use App\Http\Controllers\MidtransWebhookController;
 use App\Http\Controllers\NotifikasiController;
@@ -55,6 +56,12 @@ Route::prefix('v1')->middleware(['web', 'auth', EnsureActiveAccount::class])->gr
         Route::get('jadwal', [JadwalController::class, 'index']);
         Route::post('jadwal', [JadwalController::class, 'store']);
         Route::patch('jadwal/{jadwal}', [JadwalController::class, 'update']);
+        foreach (['materi', 'pengumuman'] as $jenis) {
+            Route::get($jenis, [KontenKelasController::class, 'index'])->defaults('jenis', $jenis);
+            Route::post($jenis, [KontenKelasController::class, 'store'])->defaults('jenis', $jenis);
+            Route::patch($jenis.'/{konten}', [KontenKelasController::class, 'update'])->whereNumber('konten')->defaults('jenis', $jenis);
+            Route::delete($jenis.'/{konten}', [KontenKelasController::class, 'destroy'])->whereNumber('konten')->defaults('jenis', $jenis);
+        }
         Route::get('tugas', [TugasController::class, 'index']);
         Route::post('tugas', [TugasController::class, 'store']);
         Route::patch('tugas/{tugas}', [TugasController::class, 'update']);
