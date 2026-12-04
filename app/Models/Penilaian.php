@@ -33,7 +33,7 @@ class Penilaian extends Model
 
     public function tugas(): BelongsTo
     {
-        return $this->belongsTo(Tugas::class);
+        return $this->belongsTo(Tugas::class)->withTrashed();
     }
 
     public function ujian(): BelongsTo

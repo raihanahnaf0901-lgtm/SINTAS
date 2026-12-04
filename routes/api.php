@@ -65,6 +65,7 @@ Route::prefix('v1')->middleware(['web', 'auth', EnsureActiveAccount::class])->gr
         Route::get('tugas', [TugasController::class, 'index']);
         Route::post('tugas', [TugasController::class, 'store']);
         Route::patch('tugas/{tugas}', [TugasController::class, 'update']);
+        Route::delete('tugas/{tugas}', [TugasController::class, 'destroy']);
         Route::get('tugas/{tugas}/pengumpulan', [PengumpulanTugasController::class, 'index']);
         Route::post('tugas/{tugas}/pengumpulan', [PengumpulanTugasController::class, 'store']);
         Route::get('ujian', [UjianController::class, 'index']);

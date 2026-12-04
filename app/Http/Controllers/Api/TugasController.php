@@ -11,6 +11,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\Response;
 
 class TugasController extends Controller
 {
@@ -29,14 +30,14 @@ class TugasController extends Controller
 
     public function store(Request $request, KelasMapel $kelasMapel, AcademicAccess $access, AcademicNotification $notifications): JsonResponse
     {
-        Gate::authorize('manageAcademic', $kelasMapel);
+        Gate::authorize('createTask', $kelasMapel);
         $data = $request->validate($this->rules());
         $tugas = $access->write($kelasMapel, function (KelasMapel $kelas) use ($request, $data, $notifications): Tugas {
             $tugas = $kelas->tugas()->create([...$data, 'guru_id' => $request->user()->guru->id]);
             $notifications->kelas($kelas, 'Tugas baru', $tugas->judul, 'tugas', ['tugas_id' => $tugas->id]);
 
             return $tugas;
-        });
+        }, 'createTask');
 
         return response()->json(['data' => $tugas], 201);
     }
@@ -44,11 +45,29 @@ class TugasController extends Controller
     public function update(Request $request, KelasMapel $kelasMapel, Tugas $tugas, AcademicAccess $access): JsonResponse
     {
         abort_unless($tugas->kelas_mapel_id === $kelasMapel->id, 404);
-        Gate::authorize('manageAcademic', $kelasMapel);
+        Gate::authorize('manageTask', [$kelasMapel, $tugas]);
         $data = $request->validate($this->rules());
-        $access->write($kelasMapel, fn () => $tugas->update($data));
+        $updated = $access->write($kelasMapel, function (KelasMapel $kelas) use ($tugas, $data): Tugas {
+            $task = $kelas->tugas()->findOrFail($tugas->id);
+            Gate::authorize('manageTask', [$kelas, $task]);
+            $task->update($data);
 
-        return response()->json(['data' => $tugas->refresh()]);
+            return $task;
+        }, 'createTask');
+
+        return response()->json(['data' => $updated]);
+    }
+
+    public function destroy(KelasMapel $kelasMapel, Tugas $tugas, AcademicAccess $access): Response
+    {
+        abort_unless($tugas->kelas_mapel_id === $kelasMapel->id, 404);
+        $access->write($kelasMapel, function (KelasMapel $kelas) use ($tugas): void {
+            $task = $kelas->tugas()->findOrFail($tugas->id);
+            Gate::authorize('manageTask', [$kelas, $task]);
+            $task->delete();
+        }, 'createTask');
+
+        return response()->noContent();
     }
 
     private function rules(): array
