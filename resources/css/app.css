@@ -3,8 +3,16 @@
 @tailwind utilities;
 
 @layer base {
+    :root {
+        --sintas-primary: #004743;
+        --sintas-accent: #e5ac5e;
+        --sintas-teal-gradient:
+            radial-gradient(ellipse 53% 110% at 96% 0%, #309589, #0b6e66 40%, transparent 100%),
+            linear-gradient(112deg, #004540, #00554f 63%, #004844);
+    }
+
     body {
-        @apply bg-[#F5F7F9] text-slate-800 antialiased;
+        @apply bg-bone text-slate-800 antialiased;
     }
 
     ::selection {
@@ -18,15 +26,55 @@
 
 @layer components {
     .input {
-        @apply block w-full rounded-xl border-slate-200 bg-slate-50/50 px-4 py-3 text-sm text-slate-900 transition placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:ring-teal-600;
+        @apply block w-full rounded-xl border-beige bg-white/40 px-4 py-3 text-sm text-slate-900 transition placeholder:text-slate-500 focus:bg-white/65;
+    }
+
+    .input:focus {
+        border-color: var(--sintas-primary);
+        --tw-ring-color: var(--sintas-primary);
     }
 
     .surface {
-        @apply rounded-2xl border border-slate-200/80 bg-white shadow-[0_4px_24px_-12px_rgba(15,23,42,0.12)];
+        @apply rounded-2xl border border-beige/70 bg-white shadow-[0_4px_24px_-12px_rgba(55,43,38,0.12)];
     }
 
     .button-primary {
-        @apply inline-flex items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-sm font-bold text-white transition hover:bg-teal-800 focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50;
+        @apply inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold text-bone focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50;
+    }
+
+    .button-primary,
+    .account-role-highlight,
+    .class-tab[aria-current='page'],
+    .input[type='file']::file-selector-button {
+        --teal-shade: rgb(0 42 38 / 48%);
+        background-color: var(--sintas-primary);
+        background-image: linear-gradient(var(--teal-shade), var(--teal-shade)), var(--sintas-teal-gradient);
+        box-shadow: inset 0 -2px var(--sintas-accent);
+    }
+
+    .button-primary:hover:not(:disabled),
+    .input[type='file']:hover:not(:disabled)::file-selector-button {
+        --teal-shade: rgb(0 42 38 / 39%);
+    }
+
+    .button-primary:active:not(:disabled) {
+        --teal-shade: rgb(0 42 38 / 58%);
+    }
+
+    .input[type='file']::file-selector-button {
+        @apply mr-3 cursor-pointer rounded-lg border-0 px-3 py-2 text-xs font-bold text-bone;
+    }
+
+    .input[type='file']:disabled::file-selector-button {
+        @apply cursor-not-allowed opacity-50;
+    }
+
+    .class-tab[aria-current='page'] {
+        @apply text-bone;
+    }
+
+    .button-primary:focus-visible {
+        box-shadow: inset 0 -2px var(--sintas-accent), var(--tw-ring-offset-shadow), var(--tw-ring-shadow);
     }
 
     .eyebrow {
@@ -34,15 +82,214 @@
     }
 
     .button-secondary {
-        @apply inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50;
+        @apply inline-flex items-center justify-center gap-2 rounded-xl border border-white/75 bg-white/40 px-4 py-3 text-sm font-bold text-slate-700 transition hover:bg-white/65 disabled:cursor-not-allowed disabled:opacity-50;
     }
 
     .hero-pattern {
-        background-image: radial-gradient(circle at 90% 15%, rgba(45, 212, 191, 0.16), transparent 45%);
+        @apply relative isolate overflow-hidden text-bone;
+        background-color: var(--sintas-primary);
+        background-image: var(--sintas-teal-gradient);
+    }
+
+    .hero-pattern :focus-visible {
+        outline-color: theme('colors.bone');
+    }
+
+    .hero-accent {
+        color: var(--sintas-accent);
+    }
+
+    .glass-canvas {
+        background-color: theme('colors.bone');
+        background-image:
+            radial-gradient(ellipse at 0% 16%, theme('colors.gold' / 18%), transparent 48%),
+            linear-gradient(112deg, theme('colors.beige') 0%, theme('colors.bone') 46%, theme('colors.teal.200') 78%, theme('colors.teal.300') 100%);
+    }
+
+    .glass-canvas .surface {
+        @apply border-white/65 bg-white/40;
+        box-shadow: inset 0 1px 0 theme('colors.white' / 60%), 0 12px 32px -24px theme('colors.teal.950' / 36%);
+    }
+
+    .glass-tile {
+        @apply border-white/60 bg-white/35;
+    }
+
+    .glass-canvas .surface :where(thead) {
+        background-color: theme('colors.bone' / 50%);
+    }
+
+    .glass-canvas .surface :where(thead.sticky) {
+        background-color: theme('colors.bone' / 88%);
+    }
+
+    .glass-nav:not(.glass-header),
+    .glass-header::before,
+    .glass-menu,
+    .glass-dialog {
+        background-color: theme('colors.slate.50');
+    }
+
+    .glass-header::before {
+        position: absolute;
+        z-index: -1;
+        inset: 0;
+        content: '';
+        pointer-events: none;
+    }
+
+    .glass-canvas .glass-panel {
+        @apply bg-white/45;
+    }
+
+    .glass-canvas .glass-menu {
+        background-color: theme('colors.slate.50');
+    }
+
+    @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+        .glass-nav:not(.glass-header),
+        .glass-header::before,
+        .glass-dialog,
+        .glass-panel {
+            -webkit-backdrop-filter: blur(18px);
+            backdrop-filter: blur(18px);
+        }
+
+        .glass-nav:not(.glass-header),
+        .glass-header::before {
+            background-color: theme('colors.slate.50' / 53%);
+        }
+
+        .glass-canvas .glass-menu {
+            background-color: theme('colors.slate.50' / 72%);
+            -webkit-backdrop-filter: blur(24px);
+            backdrop-filter: blur(24px);
+        }
+
+        .glass-dialog {
+            background-color: theme('colors.slate.50' / 73%);
+        }
+    }
+
+    @media (prefers-reduced-transparency: reduce) {
+        .glass-canvas .surface,
+        .glass-canvas .glass-panel,
+        .glass-canvas .glass-menu,
+        .glass-tile,
+        .glass-nav:not(.glass-header),
+        .glass-header::before,
+        .glass-dialog {
+            background-color: theme('colors.slate.50');
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+    }
+
+    .welcome-page::before,
+    .welcome-page::after {
+        position: absolute;
+        z-index: -1;
+        width: clamp(22rem, 47vw, 55rem);
+        height: clamp(12rem, 25vw, 29rem);
+        background: theme('colors.beige' / 32%);
+        content: '';
+        pointer-events: none;
+    }
+
+    .welcome-page::before {
+        top: clamp(4rem, 12vw, 8rem);
+        right: -15%;
+        transform: rotate(-23deg);
+        border-radius: 53% 42% 0 55%;
+        mask-image: linear-gradient(to bottom, black 10%, transparent 87%);
+    }
+
+    .welcome-page::after {
+        bottom: -20%;
+        left: -17%;
+        transform: rotate(30deg);
+        border-radius: 57% 65% 0 0;
+        mask-image: linear-gradient(to bottom, black, transparent 88%);
+    }
+
+    .welcome-hero,
+    .teaching-hero {
+        box-shadow: 0 20px 32px -19px theme('colors.slate.800' / 55%);
+    }
+
+    .hero-pattern::before {
+        position: absolute;
+        z-index: -1;
+        inset: -79% 17% 2% -26%;
+        transform: rotate(-22deg);
+        border-radius: 0 0 54% 36%;
+        background: theme('colors.teal.700' / 30%);
+        content: '';
+        pointer-events: none;
+    }
+
+    .brand-featured-tint::before,
+    .brand-featured-tint::after {
+        position: absolute;
+        inset: 0;
+        content: '';
+    }
+
+    .brand-featured-tint::before {
+        background: theme('colors.gold');
+        clip-path: polygon(0 0, 100% 0, 100% 5%, 51% 34%, 0 5%);
+    }
+
+    .brand-featured-tint::after {
+        background: theme('colors.bone');
+        clip-path: polygon(0 5%, 51% 34%, 100% 5%, 100% 100%, 0 100%);
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    ::view-transition-group(root) {
+        animation-duration: 260ms;
+    }
+
+    .account-auth-form input[name="password"][type="text"] {
+        view-transition-name: account-password;
+    }
+
+    .account-auth-form input[name="password_confirmation"][type="text"] {
+        view-transition-name: account-password-confirmation;
+    }
+
+    ::view-transition-old(account-password),
+    ::view-transition-old(account-password-confirmation) {
+        display: none;
+    }
+
+    .study-tip-enter {
+        animation: study-tip-enter 380ms ease-in-out both;
+    }
+
+    .study-tip-exit {
+        animation: study-tip-exit 380ms ease-in-out both;
+    }
+
+    @keyframes study-tip-enter {
+        from { transform: translateX(100%); opacity: 0; }
+        to { transform: translateX(0); opacity: 1; }
+    }
+
+    @keyframes study-tip-exit {
+        from { transform: translateX(0); opacity: 1; }
+        to { transform: translateX(-100%); opacity: 0; }
     }
 }
 
 @media (prefers-reduced-motion: reduce) {
+    ::view-transition-group(root),
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+        animation: none;
+    }
+
     *, *::before, *::after {
         animation-duration: 0.01ms !important;
         transition-duration: 0.01ms !important;
