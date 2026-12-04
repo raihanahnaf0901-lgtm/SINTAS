@@ -1,4 +1,5 @@
 import Icon from '@/Components/Icon';
+import PasswordStrength, { passwordStrengthHint } from '@/Components/PasswordStrength';
 import GuestLayout from '@/Layouts/GuestLayout';
 import { Field, Notice, requestError, useResendCooldown } from './Partials/AuthFields';
 import { Head, Link, useForm } from '@inertiajs/react';
@@ -9,6 +10,7 @@ export default function ForgotPassword() {
     const [step, setStep] = useState('email');
     const [busy, setBusy] = useState(false);
     const [message, setMessage] = useState('');
+    const [expiresMinutes, setExpiresMinutes] = useState(null);
     const [seconds, startCooldown] = useResendCooldown();
     const inFlight = useRef(false);
 
@@ -22,6 +24,7 @@ export default function ForgotPassword() {
             const response = await window.axios.post(route('password.otp.request'), { email: form.data.email.trim().toLowerCase() });
             form.setData('code', '');
             setMessage(response.data.message);
+            setExpiresMinutes(response.data.expires_in_minutes ?? null);
             setStep('code');
             startCooldown(response.data.resend_after_seconds ?? 15);
         } catch (error) {
@@ -68,8 +71,10 @@ export default function ForgotPassword() {
                 <form onSubmit={submit} className="space-y-4" aria-busy={busy}>
                     <Field label="Email akun" field="email" type="email" form={form} disabled={busy || step === 'code'} autoComplete="username" maxLength={255} autoFocus />
                     {step === 'code' && <>
+                        <p className="text-sm leading-6 text-slate-500">Periksa kotak masuk dan folder spam pada email yang kamu isi. Gunakan kode pemulihan terbaru{expiresMinutes ? ` dalam ${expiresMinutes} menit` : ''}.</p>
                         <Field label="Kode verifikasi (6 digit)" field="code" form={form} disabled={busy} inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" autoFocus />
-                        <Field label="Password baru" field="password" type="password" form={form} disabled={busy} minLength={8} autoComplete="new-password" hint="Minimal 8 karakter, khusus untuk akun SINTAS." />
+                        <Field label="Password baru" field="password" type="password" form={form} disabled={busy} minLength={8} autoComplete="new-password" hint={passwordStrengthHint} />
+                        <PasswordStrength password={form.data.password} />
                         <Field label="Ulangi password baru" field="password_confirmation" type="password" form={form} disabled={busy} minLength={8} autoComplete="new-password" />
                     </>}
                     <Notice>{message}</Notice>

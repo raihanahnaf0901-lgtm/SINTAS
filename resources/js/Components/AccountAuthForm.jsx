@@ -1,10 +1,26 @@
 import InputError from '@/Components/InputError';
+import PasswordStrength, { passwordStrengthHint } from '@/Components/PasswordStrength';
 import { Field, Notice, requestError, useResendCooldown } from '@/Pages/Auth/Partials/AuthFields';
 import { Link, useForm } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 
+export function submitAccountLogin(form) {
+    form.post(route('login'), {
+        viewTransition: true,
+        onFinish: () => form.reset('password'),
+    });
+}
+
+function AccountRoleDetails({ visible, children }) {
+    return (
+        <div aria-hidden={!visible} className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${visible ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
+            <div className="min-h-0 overflow-hidden">{children}</div>
+        </div>
+    );
+}
+
 export default function AccountAuthForm({ registering = false, initialRole = 'siswa' }) {
-    const form = useForm({ role: initialRole, name: '', nip: '', gelar: '', jenis_guru: 'guru_mapel', email: '', password: '', password_confirmation: '', code: '', remember: false });
+    const form = useForm({ role: initialRole, name: '', nip: '', gelar: '', email: '', password: '', password_confirmation: '', code: '', remember: false });
     const [codeSent, setCodeSent] = useState(false);
     const [busy, setBusy] = useState(false);
     const [message, setMessage] = useState('');
@@ -12,6 +28,7 @@ export default function AccountAuthForm({ registering = false, initialRole = 'si
     const [seconds, startCooldown] = useResendCooldown();
     const inFlight = useRef(false);
     const processing = busy || form.processing;
+    const isTeacher = form.data.role === 'guru';
 
     async function requestCode() {
         if (!registering || inFlight.current || processing || seconds > 0) return;
@@ -24,7 +41,7 @@ export default function AccountAuthForm({ registering = false, initialRole = 'si
             const response = await window.axios.post(route(endpoint), {
                 name: form.data.name, email: form.data.email.trim().toLowerCase(), password: form.data.password,
                 password_confirmation: form.data.password_confirmation,
-                ...(registering && form.data.role === 'guru' ? { nip: form.data.nip.trim(), gelar: form.data.gelar.trim(), jenis_guru: form.data.jenis_guru } : {}),
+                ...(registering && form.data.role === 'guru' ? { nip: form.data.nip.trim(), gelar: form.data.gelar.trim() } : {}),
             });
             form.setData('code', '');
             setCodeSent(true);
@@ -43,7 +60,7 @@ export default function AccountAuthForm({ registering = false, initialRole = 'si
         event.preventDefault();
         if (inFlight.current || processing) return;
         if (!registering) {
-            form.post(route('login'), { onFinish: () => form.reset('password') });
+            submitAccountLogin(form);
             return;
         }
         if (!codeSent) {
@@ -76,38 +93,38 @@ export default function AccountAuthForm({ registering = false, initialRole = 'si
     }
 
     return (
-        <form onSubmit={submit} className="space-y-4" aria-busy={processing}>
+        <form onSubmit={submit} className="account-auth-form space-y-4" aria-busy={processing}>
             {(
                 <fieldset disabled={processing || codeSent}>
                     <legend className="mb-2 text-sm font-semibold text-slate-700">{registering ? 'Daftar sebagai' : 'Masuk sebagai'}</legend>
-                    <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
+                    <div className="relative grid grid-cols-2 gap-2 rounded-xl bg-beige/30 p-1">
+                        <span aria-hidden="true" className={`account-role-highlight pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-0.5rem)] rounded-lg transition-transform duration-200 ease-out motion-reduce:transition-none ${isTeacher ? 'translate-x-[calc(100%+0.5rem)]' : ''}`} />
                         {[['siswa', 'Siswa'], ['guru', 'Guru']].map(([value, label]) => (
-                            <label key={value} className={`cursor-pointer rounded-lg px-3 py-2.5 text-center text-sm font-bold transition ${form.data.role === value ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-500'}`}>
+                            <label key={value} className={`relative cursor-pointer rounded-lg px-3 py-2.5 text-center text-sm font-bold transition-colors motion-reduce:transition-none ${form.data.role === value ? 'text-bone' : 'text-slate-500'}`}>
                                 <input className="sr-only peer" type="radio" name="role" value={value} checked={form.data.role === value}
                                     onChange={() => { form.setData('role', value); form.clearErrors(); setMessage(''); }} />
-                                <span className="peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-teal-600">{label}</span>
+                                <span className="peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-teal-700 peer-checked:peer-focus-visible:outline-bone">{label}</span>
                             </label>
                         ))}
                     </div>
                 </fieldset>
             )}
-            {registering && <Field label="Nama lengkap" field="name" form={form} disabled={codeSent || processing} autoComplete="name" maxLength={255} />}
-            {registering && form.data.role === 'guru' && <fieldset disabled={codeSent || processing} className="space-y-4">
-                <legend className="sr-only">Data guru</legend>
-                <Field label="NIP" field="nip" form={form} maxLength={30} hint="Nomor induk pegawai. NIP hanya dapat digunakan oleh satu akun guru." />
-                <Field label="Gelar (opsional)" field="gelar" form={form} required={false} maxLength={50} placeholder="Contoh: S.Pd." />
-                <label className="block"><span className="mb-1.5 block text-sm font-semibold text-slate-700">Jenis guru</span>
-                    <select name="jenis_guru" className="input" required value={form.data.jenis_guru} onChange={(event) => form.setData('jenis_guru', event.target.value)}>
-                        <option value="guru_mapel">Guru mata pelajaran</option><option value="guru_piket">Guru piket</option>
-                    </select><InputError message={form.errors.jenis_guru} className="mt-1.5" />
-                </label>
-                <p className="text-xs leading-5 text-slate-500">Guru mata pelajaran dapat membuat kelas dan menilai. Guru piket memantau kelas yang memberi izin akses.</p>
-            </fieldset>}
+            {registering && <div>
+                <Field label="Nama lengkap" field="name" form={form} disabled={codeSent || processing} autoComplete="name" maxLength={255} />
+                <AccountRoleDetails visible={isTeacher}>
+                    <fieldset disabled={!isTeacher || codeSent || processing} className="space-y-4 pt-4">
+                        <legend className="sr-only">Data guru</legend>
+                        <Field label="NIP" field="nip" form={form} inputMode="numeric" pattern="[0-9]{1,18}" maxLength={18} hint="Masukkan maksimal 18 angka. NIP hanya dapat digunakan oleh satu akun guru." />
+                        <Field label="Gelar (opsional)" field="gelar" form={form} required={false} maxLength={50} placeholder="Contoh: S.Pd." />
+                    </fieldset>
+                </AccountRoleDetails>
+            </div>}
             <Field label="Email" field="email" type="email" form={form} disabled={codeSent || processing} autoComplete="username" maxLength={255} placeholder="nama@gmail.com" />
             {!codeSent && <Field label={registering ? 'Buat password SINTAS' : 'Password SINTAS'} field="password" type="password" form={form}
                 key={`${registering}-${form.data.role}`}
                 disabled={processing} minLength={registering ? 8 : undefined} autoComplete={registering ? 'new-password' : 'current-password'}
-                hint={registering ? 'Minimal 8 karakter. Buat password khusus untuk akun SINTAS.' : undefined} />}
+                hint={registering ? passwordStrengthHint : undefined} />}
+            {registering && !codeSent && <PasswordStrength password={form.data.password} />}
             {registering && !codeSent && <Field label="Ulangi password" field="password_confirmation" type="password" form={form} disabled={processing} minLength={8} autoComplete="new-password" />}
             {codeSent && (
                 <div className="space-y-3 border-t border-slate-100 pt-4">
@@ -115,11 +132,15 @@ export default function AccountAuthForm({ registering = false, initialRole = 'si
                     <Field label="Kode verifikasi (6 digit)" field="code" form={form} disabled={processing} inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" autoFocus />
                 </div>
             )}
-            {!registering && !codeSent && <label className="flex items-center gap-2 text-sm text-slate-600">
-                <input type="checkbox" checked={form.data.remember} disabled={processing} onChange={(event) => form.setData('remember', event.target.checked)} className="rounded border-slate-300 text-teal-700 focus:ring-teal-600" />
-                Ingat saya di perangkat ini
-            </label>}
-            {form.data.role === 'guru' && !registering && <p className="text-xs leading-5 text-slate-500">Gunakan akun guru yang sudah terverifikasi. Belum memiliki akun? Pilih daftar akun guru di bawah.</p>}
+            {!registering && !codeSent && <div>
+                <label className="flex items-center gap-2 text-sm text-slate-600">
+                    <input type="checkbox" checked={form.data.remember} disabled={processing} onChange={(event) => form.setData('remember', event.target.checked)} className="rounded border-slate-300 text-teal-700 focus:ring-teal-600" />
+                    Ingat saya di perangkat ini
+                </label>
+                <AccountRoleDetails visible={isTeacher}>
+                    <p className="pt-4 text-xs leading-5 text-slate-500">Gunakan akun guru yang sudah terverifikasi. Belum memiliki akun? Pilih daftar akun guru di bawah.</p>
+                </AccountRoleDetails>
+            </div>}
             <Notice>{message}</Notice>
             <Notice error>{form.errors.request}</Notice>
             <InputError message={form.errors.role} />
@@ -133,7 +154,7 @@ export default function AccountAuthForm({ registering = false, initialRole = 'si
                 <button type="button" disabled={processing} onClick={editCredentials}>Ubah data</button>
             </div>}
             <div className="flex flex-wrap justify-between gap-3 border-t border-slate-100 pt-4 text-sm">
-                <Link href={registering ? route('login') : route('register', { role: form.data.role })} className="font-semibold text-teal-700 hover:underline">
+                <Link href={registering ? route('login') : route('register', { role: form.data.role })} viewTransition className="font-semibold text-teal-700 hover:underline">
                     {registering ? 'Sudah punya akun? Masuk' : `Daftar akun ${form.data.role}`}
                 </Link>
                 {!registering && <Link className="text-slate-500 hover:text-teal-700 hover:underline" href={route('password.request')}>Lupa password?</Link>}
