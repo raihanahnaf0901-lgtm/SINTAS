@@ -16,31 +16,60 @@ class SchoolAcademicAccessTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_teacher_without_school_cannot_create_a_class(): void
+    public function test_teacher_without_school_can_create_class_tasks_and_exams(): void
     {
+        $this->freezeTime();
         $guru = Guru::factory()->create();
 
-        $this->actingAs($guru->user)->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Matematika X'])
-            ->assertUnprocessable()->assertJsonValidationErrors([
-                'sekolah' => 'Bergabung dan tunggu persetujuan sekolah sebelum membuat kelas.',
-            ]);
-        $this->assertDatabaseCount('kelas_mapel', 0);
-        $this->assertDatabaseCount('mapel', 0);
+        $roomId = $this->actingAs($guru->user)->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Matematika X'])
+            ->assertCreated()->assertJsonPath('data.sekolah_id', null)->json('data.id');
+        $base = '/api/v1/kelas-mapel/'.$roomId;
+        $taskId = $this->postJson($base.'/tugas', [
+            'judul' => 'Latihan mandiri', 'jenis' => 'tugas', 'deadline' => now()->addDay()->toDateTimeString(),
+        ])->assertCreated()->json('data.id');
+        $examId = $this->postJson($base.'/ujian', [
+            'judul' => 'Ulangan mandiri', 'jenis_ujian' => 'UH', 'tanggal' => now()->toDateString(),
+        ])->assertCreated()->json('data.id');
+
+        $this->assertDatabaseHas('kelas_mapel', ['id' => $roomId, 'sekolah_id' => null, 'guru_pembuat_id' => $guru->id]);
+        $this->assertDatabaseHas('tugas', ['id' => $taskId, 'kelas_mapel_id' => $roomId, 'guru_id' => $guru->id]);
+        $this->assertDatabaseHas('ujian', ['id' => $examId, 'kelas_mapel_id' => $roomId, 'guru_id' => $guru->id]);
+        $this->assertDatabaseCount('sekolah', 0);
+        $this->assertDatabaseCount('pembayaran_sekolah', 0);
+        $this->get('/mata-pelajaran/'.$roomId)->assertInertia(fn (Assert $page) => $page
+            ->where('permissions.manageAcademic', true)->where('permissions.update', true));
+        $this->get('/data-sekolah')->assertInertia(fn (Assert $page) => $page
+            ->where('auth.canCreateClass', true)->where('auth.canManageSchoolReferences', false));
+        $this->postJson('/api/v1/mapel', ['nama_mapel' => 'Referensi'])->assertForbidden();
+        $this->postJson('/api/v1/kelas', ['nama_kelas' => 'Kelas X', 'tahun_ajaran' => '2026/2027'])->assertForbidden();
+
+        $this->actingAs(Guru::factory()->create()->user)->getJson($base)->assertForbidden();
+        $this->postJson($base.'/tugas', [])->assertForbidden();
+        $this->postJson($base.'/ujian', [])->assertForbidden();
+        $this->assertDatabaseCount('tugas', 1);
+        $this->assertDatabaseCount('ujian', 1);
     }
 
     #[TestWith(['pending'])]
     #[TestWith(['ditolak'])]
-    public function test_unapproved_membership_cannot_create_a_class(string $status): void
+    public function test_unapproved_membership_can_create_standalone_but_not_school_class(string $status): void
     {
         $guru = Guru::factory()->inSchool()->create();
         $guru->keanggotaanSekolah()->update(['status' => $status]);
 
-        $this->actingAs($guru->user)->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Matematika X'])
+        $schoolId = $guru->keanggotaanSekolah()->sole()->sekolah_id;
+        $this->actingAs($guru->user)->postJson('/api/v1/kelas-mapel', [
+            'nama_kelas_mapel' => 'Matematika X', 'sekolah_id' => $schoolId,
+        ])
             ->assertUnprocessable()->assertJsonValidationErrors('sekolah');
         $this->assertDatabaseCount('kelas_mapel', 0);
+
+        $roomId = $this->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Kelas mandiri'])
+            ->assertCreated()->assertJsonPath('data.sekolah_id', null)->json('data.id');
+        $this->assertDatabaseHas('kelas_mapel', ['id' => $roomId, 'guru_pembuat_id' => $guru->id, 'sekolah_id' => null]);
     }
 
-    public function test_expired_subscription_blocks_only_new_classes_not_existing_academic_work(): void
+    public function test_expired_subscription_allows_new_classes_and_existing_academic_work(): void
     {
         $this->freezeTime();
         $guru = Guru::factory()->inSchool()->create();
@@ -49,10 +78,9 @@ class SchoolAcademicAccessTest extends TestCase
         $room = KelasMapel::factory()->create(['guru_pembuat_id' => $guru->id, 'sekolah_id' => $school->id]);
 
         $this->actingAs($guru->user)->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Kelas baru'])
-            ->assertUnprocessable()->assertJsonValidationErrors([
-                'sekolah' => 'Langganan sekolah harus aktif sebelum membuat kelas baru.',
-            ]);
-        $this->assertDatabaseCount('kelas_mapel', 1);
+            ->assertCreated()->assertJsonPath('data.sekolah_id', $school->id);
+        $this->assertDatabaseCount('kelas_mapel', 2);
+        $this->assertDatabaseHas('kelas_mapel', ['nama_kelas_mapel' => 'Kelas baru', 'sekolah_id' => $school->id, 'guru_pembuat_id' => $guru->id]);
         $this->assertTrue($guru->user->can('manageAcademic', $room));
         $this->patchJson('/api/v1/kelas-mapel/'.$room->id, ['nama_kelas_mapel' => 'Kelas diperbarui'])
             ->assertOk()->assertJsonPath('data.nama_kelas_mapel', 'Kelas diperbarui');
@@ -73,16 +101,37 @@ class SchoolAcademicAccessTest extends TestCase
         $this->assertDatabaseHas('kelas_mapel', [
             'id' => $id, 'sekolah_id' => $guru->sekolahAktif()->id, 'guru_pembuat_id' => $guru->id,
         ]);
+        $this->get('/data-sekolah/referensi')->assertInertia(fn (Assert $page) => $page
+            ->component('MasterData')->where('auth.canManageSchoolReferences', true));
+        $this->postJson('/api/v1/mapel', ['nama_mapel' => 'Referensi'])->assertCreated();
     }
 
-    public function test_inactive_school_blocks_new_classes(): void
+    public function test_inactive_school_blocks_school_classes_but_allows_standalone_classes(): void
     {
         $guru = Guru::factory()->inSchool()->create();
-        $guru->sekolahAktif()->update(['status' => 'nonaktif']);
+        $school = $guru->sekolahAktif();
+        $school->update(['status' => 'nonaktif']);
 
-        $this->actingAs($guru->user)->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Matematika X'])
+        $this->actingAs($guru->user)->postJson('/api/v1/kelas-mapel', [
+            'nama_kelas_mapel' => 'Matematika X', 'sekolah_id' => $school->id,
+        ])
             ->assertUnprocessable()->assertJsonValidationErrors('sekolah');
         $this->assertDatabaseCount('kelas_mapel', 0);
+
+        $roomId = $this->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Kelas mandiri'])
+            ->assertCreated()->assertJsonPath('data.sekolah_id', null)->json('data.id');
+        $this->assertDatabaseHas('kelas_mapel', ['id' => $roomId, 'sekolah_id' => null, 'guru_pembuat_id' => $guru->id]);
+    }
+
+    public function test_teacher_with_legacy_piket_type_can_create_a_class_as_its_teacher(): void
+    {
+        $guru = Guru::factory()->create(['jenis_guru' => 'guru_piket']);
+
+        $response = $this->actingAs($guru->user)->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Kelas pengajar'])
+            ->assertCreated()->assertJsonPath('data.guru_pembuat_id', $guru->id);
+
+        $room = KelasMapel::query()->findOrFail($response->json('data.id'));
+        $this->assertTrue($guru->user->can('manageAcademic', $room));
     }
 
     public function test_school_admin_manages_own_school_rooms_without_needing_an_explicit_whitelist_entry(): void
@@ -96,16 +145,18 @@ class SchoolAcademicAccessTest extends TestCase
         $user = $school->admin->user;
 
         $this->assertTrue($user->can('view', $room));
-        foreach (['manageAcademic', 'update', 'reviewMembers', 'viewRekap'] as $ability) {
+        foreach (['update', 'reviewMembers'] as $ability) {
             $this->assertTrue($user->can($ability, $room), $ability);
         }
+        $this->assertFalse($user->can('manageAcademic', $room));
+        $this->assertFalse($user->can('viewRekap', $room));
         $this->assertFalse($user->can('submit', $room));
         $this->actingAs($user)->getJson('/api/v1/kelas-mapel')
             ->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.id', $room->id);
         $this->getJson('/api/v1/kelas-mapel/'.$room->id)->assertOk()->assertJsonPath('data.kode_kelas', $room->kode_kelas);
         $this->getJson('/api/v1/kelas-mapel/'.$room->id.'/tugas/'.$task->id.'/pengumpulan')->assertOk();
         $this->get('/mata-pelajaran/'.$room->id)->assertInertia(fn (Assert $page) => $page
-            ->component('SubjectTasks')->where('permissions.manageAcademic', true)->where('permissions.update', true));
+            ->component('SubjectTasks')->where('permissions.manageAcademic', false)->where('permissions.update', true));
         $this->getJson('/api/v1/kelas-mapel/'.$unrelated->id)->assertForbidden();
         $this->getJson('/api/v1/kelas-mapel/'.$legacy->id)->assertForbidden();
         $this->postJson('/api/v1/kelas-mapel/'.$unrelated->id.'/tugas', [])->assertForbidden();
@@ -115,7 +166,7 @@ class SchoolAcademicAccessTest extends TestCase
         $this->assertDatabaseCount('penilaian', 0);
     }
 
-    public function test_explicit_same_school_whitelist_retains_teaching_and_piket_remains_read_only(): void
+    public function test_class_invitation_assigns_piket_independently_of_legacy_school_role(): void
     {
         $school = Sekolah::factory()->withAdmin()->create();
         $teacher = Guru::factory()->inSchool($school)->create();
@@ -125,12 +176,14 @@ class SchoolAcademicAccessTest extends TestCase
         $this->actingAs($teacher->user)->postJson('/api/v1/kelas-mapel/'.$room->id.'/whitelist', [
             'guru_id' => $colleague->id, 'status' => 'aktif',
         ])->assertOk();
-        $this->assertTrue($colleague->user->can('manageAcademic', $room));
+        $this->assertFalse($colleague->user->can('manageAcademic', $room));
+        $this->assertTrue($colleague->user->can('createTask', $room));
         $colleague->keanggotaanSekolah()->where('sekolah_id', $school->id)->update(['jenis_guru' => 'guru_piket']);
         $user = $colleague->user->fresh();
         $this->assertTrue($user->can('view', $room));
         $this->assertFalse($user->can('manageAcademic', $room));
-        $this->assertFalse($user->can('create', [KelasMapel::class, $school]));
+        $this->assertTrue($user->can('createTask', $room));
+        $this->assertTrue($user->can('create', [KelasMapel::class, $school]));
     }
 
     public function test_cross_school_whitelist_grants_and_stale_entries_cannot_bypass_school_isolation(): void
@@ -195,11 +248,11 @@ class SchoolAcademicAccessTest extends TestCase
 
         $this->actingAs($user)->getJson('/api/v1/kelas-mapel/'.$room->id)->assertOk();
         $this->assertTrue($user->can('manageAcademic', $room));
-        $this->assertFalse($user->can('create', KelasMapel::class));
+        $this->assertTrue($user->can('create', KelasMapel::class));
         $this->assertNull($room->fresh()->sekolah_id);
     }
 
-    public function test_academic_write_uses_school_role_instead_of_a_loaded_global_teacher_profile(): void
+    public function test_legacy_school_role_change_does_not_remove_class_ownership_permissions(): void
     {
         $this->freezeTime();
         $teacher = Guru::factory()->inSchool()->create();
@@ -210,16 +263,16 @@ class SchoolAcademicAccessTest extends TestCase
         $teacher->keanggotaanSekolah()->where('sekolah_id', $room->sekolah_id)->update(['jenis_guru' => 'guru_piket']);
 
         $this->actingAs($user)->postJson('/api/v1/kelas-mapel/'.$room->id.'/tugas', [
-            'judul' => 'Tugas setelah pencabutan akses', 'jenis' => 'tugas',
+            'judul' => 'Tugas pemilik', 'jenis' => 'tugas',
             'deadline' => now()->addDay()->toDateTimeString(),
-        ])->assertForbidden();
-        $this->assertDatabaseCount('tugas', 0);
+        ])->assertCreated();
+        $this->assertDatabaseHas('tugas', ['kelas_mapel_id' => $room->id, 'guru_id' => $teacher->id, 'judul' => 'Tugas pemilik']);
         $this->assertDatabaseCount('notifikasi', 0);
     }
 
     #[TestWith(['guru_mapel'])]
     #[TestWith(['guru_piket'])]
-    public function test_founder_can_manage_class_settings_students_tasks_exams_and_rekap_regardless_of_teacher_type(string $jenisGuru): void
+    public function test_founder_can_manage_class_settings_and_students_while_owner_manages_academics(string $jenisGuru): void
     {
         $this->freezeTime();
         $school = Sekolah::factory()->withAdmin()->create();
@@ -235,15 +288,20 @@ class SchoolAcademicAccessTest extends TestCase
         $base = '/api/v1/kelas-mapel/'.$room->id;
 
         $this->actingAs($admin->user->fresh())->get('/mata-pelajaran/'.$room->id.'/rekap')
-            ->assertInertia(fn (Assert $page) => $page->component('SubjectTasks')
-                ->where('permissions.viewRekap', true)->where('permissions.manageAcademic', true));
+            ->assertForbidden();
         $this->get('/mata-pelajaran/'.$room->id.'/pengaturan')->assertOk();
         $this->patchJson($base, ['nama_kelas_mapel' => 'Kelas ditinjau admin', 'kode_kelas' => 'ADMIN-123'])
             ->assertOk()->assertJsonPath('data.kode_kelas', 'ADMIN-123');
         $this->patchJson($base.'/anggota/'.$member->id, ['status' => 'diterima'])->assertOk();
+        foreach (['tugas', 'ujian', 'jadwal', 'rekap'] as $resource) {
+            $this->postJson($base.'/'.$resource, [])->assertForbidden();
+        }
+        $this->putJson($base.'/penilaian', [])->assertForbidden();
+        $this->deleteJson($base)->assertForbidden();
+        $this->actingAs($teacher->user);
         $taskId = $this->postJson($base.'/tugas', [
-            'judul' => 'Latihan admin', 'jenis' => 'tugas', 'deadline' => now()->addDay()->toDateTimeString(),
-        ])->assertCreated()->assertJsonPath('data.guru_id', $admin->id)->json('data.id');
+            'judul' => 'Latihan pengajar', 'jenis' => 'tugas', 'deadline' => now()->addDay()->toDateTimeString(),
+        ])->assertCreated()->assertJsonPath('data.guru_id', $teacher->id)->json('data.id');
         $this->patchJson($base.'/tugas/'.$taskId, [
             'judul' => 'Latihan diperbarui', 'jenis' => 'tugas', 'deadline' => now()->addDays(2)->toDateTimeString(),
         ])->assertOk();
@@ -270,11 +328,11 @@ class SchoolAcademicAccessTest extends TestCase
             'id' => $room->id, 'guru_pembuat_id' => $teacher->id, 'nama_kelas_mapel' => 'Kelas ditinjau admin',
         ]);
         $this->assertDatabaseHas('anggota_kelas', ['id' => $member->id, 'status' => 'diterima', 'approved_by' => $admin->id]);
-        $this->assertDatabaseHas('tugas', ['id' => $taskId, 'judul' => 'Latihan diperbarui', 'guru_id' => $admin->id]);
-        $this->assertDatabaseHas('penilaian', ['tugas_id' => $taskId, 'siswa_id' => $student->id, 'nilai' => 80, 'dinilai_oleh' => $admin->id]);
-        $this->assertDatabaseHas('penilaian', ['ujian_id' => $examId, 'siswa_id' => $student->id, 'nilai' => 90, 'dinilai_oleh' => $admin->id]);
+        $this->assertDatabaseHas('tugas', ['id' => $taskId, 'judul' => 'Latihan diperbarui', 'guru_id' => $teacher->id]);
+        $this->assertDatabaseHas('penilaian', ['tugas_id' => $taskId, 'siswa_id' => $student->id, 'nilai' => 80, 'dinilai_oleh' => $teacher->id]);
+        $this->assertDatabaseHas('penilaian', ['ujian_id' => $examId, 'siswa_id' => $student->id, 'nilai' => 90, 'dinilai_oleh' => $teacher->id]);
         $this->assertDatabaseHas('nilai_rekap_manual', [
-            'komponen_rekap_id' => $recap['komponen'][0]['id'], 'siswa_id' => $student->id, 'nilai' => 85, 'dinilai_oleh' => $admin->id,
+            'komponen_rekap_id' => $recap['komponen'][0]['id'], 'siswa_id' => $student->id, 'nilai' => 85, 'dinilai_oleh' => $teacher->id,
         ]);
         $this->assertDatabaseMissing('whitelist_guru_kelas', ['kelas_mapel_id' => $room->id, 'guru_id' => $admin->id]);
     }
@@ -305,7 +363,7 @@ class SchoolAcademicAccessTest extends TestCase
         $this->assertDatabaseMissing('kelas_mapel', ['id' => $rooms[2]->id, 'deskripsi' => 'Tidak diizinkan']);
     }
 
-    public function test_selected_school_creation_requires_its_own_subscription_and_allows_a_piket_founder(): void
+    public function test_selected_school_creation_ignores_subscription_and_allows_a_piket_founder(): void
     {
         $this->freezeTime();
         $first = Sekolah::factory()->withAdmin()->create();
@@ -319,11 +377,8 @@ class SchoolAcademicAccessTest extends TestCase
             ->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Kelas pertama'])
             ->assertCreated()->assertJsonPath('data.sekolah_id', $first->id);
         $this->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Kelas kedua', 'sekolah_id' => $second->id])
-            ->assertUnprocessable()->assertJsonValidationErrors('sekolah');
-        $this->assertDatabaseCount('kelas_mapel', 1);
-        $second->update(['subscription_ends_at' => now()->addDay()]);
-        $this->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Kelas kedua', 'sekolah_id' => $second->id])
             ->assertCreated()->assertJsonPath('data.sekolah_id', $second->id)->assertJsonPath('data.guru_pembuat_id', $admin->id);
+        $this->assertDatabaseCount('kelas_mapel', 2);
         $this->assertDatabaseHas('kelas_mapel', ['nama_kelas_mapel' => 'Kelas pertama', 'sekolah_id' => $first->id]);
         $this->assertDatabaseHas('kelas_mapel', ['nama_kelas_mapel' => 'Kelas kedua', 'sekolah_id' => $second->id]);
     }
@@ -344,9 +399,14 @@ class SchoolAcademicAccessTest extends TestCase
         $this->actingAs($teacher->user)->postJson($base.'/whitelist', [
             'guru_id' => $school->admin_guru_id, 'status' => 'nonaktif',
         ])->assertUnprocessable()->assertJsonValidationErrors('status');
+        $this->postJson($base.'/whitelist', ['email' => $school->admin->user->email, 'status' => 'aktif'])
+            ->assertUnprocessable()->assertJsonValidationErrors('email');
+        $room->whitelist()->create(['guru_id' => $school->admin_guru_id, 'ditambahkan_oleh' => $teacher->id, 'status' => 'aktif']);
+        $this->actingAs($school->admin->user)->getJson($base.'/whitelist')->assertJsonCount(2, 'data');
+        $this->assertFalse($school->admin->user->can('createTask', $room));
         $this->assertDatabaseHas('whitelist_guru_kelas', ['kelas_mapel_id' => $room->id, 'guru_id' => $teacher->id, 'status' => 'aktif']);
         $this->assertDatabaseHas('whitelist_guru_kelas', ['kelas_mapel_id' => $room->id, 'guru_id' => $colleague->id, 'status' => 'aktif']);
-        $this->assertTrue($school->admin->user->can('manageAcademic', $room));
+        $this->assertFalse($school->admin->user->can('manageAcademic', $room));
     }
 
     public function test_class_scoped_teacher_directory_uses_resource_school_instead_of_selected_school(): void
@@ -392,7 +452,7 @@ class SchoolAcademicAccessTest extends TestCase
         $user = $school->admin->user;
 
         $this->assertTrue($user->can('update', $room));
-        $this->assertTrue($user->can('viewRekap', $room));
+        $this->assertFalse($user->can('viewRekap', $room));
         $this->assertFalse($user->can('manageAcademic', $room));
         $this->assertFalse($user->can('reviewMembers', $room));
         $this->actingAs($user)->postJson('/api/v1/kelas-mapel/'.$room->id.'/tugas', [])->assertForbidden();

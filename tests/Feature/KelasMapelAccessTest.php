@@ -143,24 +143,105 @@ class KelasMapelAccessTest extends TestCase
         $this->patchJson('/api/v1/kelas-mapel/'.$kelas->id, ['kode_kelas' => 'HACK-123'])->assertForbidden();
     }
 
-    public function test_piket_can_monitor_but_cannot_make_academic_changes(): void
+    public function test_invited_teacher_can_manage_own_tasks_but_not_grade_or_modify_owner_tasks(): void
     {
         $kelas = KelasMapel::factory()->create();
-        $piket = Guru::factory()->create(['jenis_guru' => 'guru_piket']);
+        $piket = Guru::factory()->create();
+        $student = Siswa::factory()->create();
         $base = '/api/v1/kelas-mapel/'.$kelas->id;
+        $ownerTask = Tugas::factory()->create(['kelas_mapel_id' => $kelas->id]);
+        $payload = ['judul' => 'Latihan dari guru piket', 'jenis' => 'tugas', 'deadline' => now()->addDay()->toDateTimeString()];
+        $kelas->anggota()->create(['siswa_id' => $student->id, 'status' => 'diterima', 'join_method' => 'kode', 'requested_at' => now()]);
+
         $this->actingAs($piket->user)->getJson($base)->assertForbidden();
-        $this->actingAs($kelas->pembuat->user)->postJson($base.'/whitelist', ['guru_id' => $piket->id, 'status' => 'aktif'])->assertOk();
+        $this->actingAs($kelas->pembuat->user)->postJson($base.'/whitelist', ['email' => $piket->user->email, 'status' => 'aktif'])
+            ->assertOk()->assertJsonPath('data.guru_id', $piket->id);
+        $this->assertDatabaseHas('notifikasi', ['user_id' => $piket->user_id, 'tipe' => 'undangan_guru']);
         $this->actingAs($piket->user)->getJson($base)->assertOk();
         $this->getJson($base.'/anggota')->assertOk();
-        $task = Tugas::factory()->create(['kelas_mapel_id' => $kelas->id]);
-        $this->getJson($base.'/tugas/'.$task->id.'/pengumpulan')->assertOk();
-        foreach (['tugas', 'ujian', 'jadwal', 'rekap'] as $resource) {
+        $this->getJson($base.'/tugas/'.$ownerTask->id.'/pengumpulan')->assertForbidden();
+        $taskId = $this->postJson($base.'/tugas', [...$payload, 'guru_id' => $kelas->guru_pembuat_id])
+            ->assertCreated()->assertJsonPath('data.guru_id', $piket->id)->json('data.id');
+        $this->patchJson($base.'/tugas/'.$taskId, [...$payload, 'judul' => 'Latihan diperbarui'])->assertOk();
+        $this->patchJson($base.'/tugas/'.$ownerTask->id, $payload)->assertForbidden();
+        $this->deleteJson($base.'/tugas/'.$ownerTask->id)->assertForbidden();
+        foreach (['ujian', 'jadwal', 'rekap'] as $resource) {
             $this->postJson($base.'/'.$resource, [])->assertForbidden();
         }
         $this->putJson($base.'/penilaian', [])->assertForbidden();
-        $this->postJson('/api/v1/kelas-mapel', [])->assertForbidden();
+        $this->getJson($base.'/penilaian')->assertForbidden();
+        $task = Tugas::query()->findOrFail($taskId);
+        $task->pengumpulan()->create(['siswa_id' => $student->id, 'status' => 'dikumpulkan',
+            'catatan_siswa' => 'Jawaban privat', 'submitted_at' => now()]);
+        $this->getJson($base.'/tugas/'.$taskId.'/pengumpulan')->assertOk()
+            ->assertJsonPath('data.data.0.status', 'dikumpulkan')
+            ->assertJsonMissingPath('data.data.0.catatan_siswa')->assertJsonMissingPath('data.data.0.penilaian');
+        $this->deleteJson($base)->assertForbidden();
+        $ownedId = $this->postJson('/api/v1/kelas-mapel', ['nama_kelas_mapel' => 'Kelas yang saya ajar'])
+            ->assertCreated()->assertJsonPath('data.guru_pembuat_id', $piket->id)->json('data.id');
+        $this->assertTrue($piket->user->can('manageAcademic', KelasMapel::query()->findOrFail($ownedId)));
         $this->actingAs($kelas->pembuat->user)->postJson($base.'/whitelist', ['guru_id' => $piket->id, 'status' => 'nonaktif'])->assertOk();
         $this->actingAs($piket->user)->getJson($base)->assertForbidden();
+        $this->deleteJson($base.'/tugas/'.$taskId)->assertForbidden();
+        $this->assertDatabaseHas('tugas', ['id' => $taskId, 'judul' => 'Latihan diperbarui', 'deleted_at' => null]);
+    }
+
+    public function test_piket_task_deletion_preserves_submissions_and_existing_grades(): void
+    {
+        $kelas = KelasMapel::factory()->create();
+        $piket = Guru::factory()->create();
+        $student = Siswa::factory()->create();
+        $task = Tugas::factory()->create(['kelas_mapel_id' => $kelas->id, 'guru_id' => $piket->id]);
+        $kelas->whitelist()->create(['guru_id' => $piket->id, 'ditambahkan_oleh' => $kelas->guru_pembuat_id, 'status' => 'aktif']);
+        $kelas->anggota()->create(['siswa_id' => $student->id, 'status' => 'diterima', 'join_method' => 'kode', 'requested_at' => now()]);
+        $submission = $task->pengumpulan()->create(['siswa_id' => $student->id, 'status' => 'dikumpulkan', 'submitted_at' => now()]);
+        $grade = $task->penilaian()->create(['siswa_id' => $student->id, 'nilai' => 80,
+            'dinilai_oleh' => $kelas->guru_pembuat_id, 'dinilai_at' => now()]);
+        $base = '/api/v1/kelas-mapel/'.$kelas->id;
+
+        $this->actingAs($piket->user)->deleteJson($base.'/tugas/'.$task->id)->assertNoContent();
+
+        $this->assertSoftDeleted($task);
+        $this->assertModelExists($grade);
+        $this->assertModelExists($submission);
+        $this->actingAs($student->user)->getJson($base.'/tugas')->assertJsonCount(0, 'data.data');
+        $this->getJson($base.'/penilaian')->assertJsonPath('data.data.0.id', $grade->id)
+            ->assertJsonPath('data.data.0.siswa.diterima_di_kelas', true)->assertJsonPath('data.data.0.tugas.judul', $task->judul)
+            ->assertJson(fn ($json) => $json->where('data.data.0.tugas.deleted_at', fn ($value) => filled($value))->etc());
+    }
+
+    public function test_teacher_can_add_and_remove_a_student_without_discarding_learning_history(): void
+    {
+        $kelas = KelasMapel::factory()->create();
+        $student = Siswa::factory()->create();
+        $task = Tugas::factory()->create(['kelas_mapel_id' => $kelas->id]);
+        $base = '/api/v1/kelas-mapel/'.$kelas->id;
+
+        $this->actingAs($student->user)->postJson($base.'/anggota', ['nis' => $student->nis])->assertForbidden();
+        $memberId = $this->actingAs($kelas->pembuat->user)->postJson($base.'/anggota', ['nis' => $student->nis])
+            ->assertCreated()->assertJsonPath('data.status', 'diterima')->assertJsonPath('data.join_method', 'manual')->json('data.id');
+        $this->postJson($base.'/anggota', ['siswa_id' => $student->id])->assertUnprocessable()->assertJsonValidationErrors('siswa_id');
+        $this->actingAs($student->user)->getJson($base)->assertOk();
+        $submission = $task->pengumpulan()->create(['siswa_id' => $student->id, 'status' => 'dikumpulkan', 'submitted_at' => now()]);
+        $grade = $task->penilaian()->create(['siswa_id' => $student->id, 'nilai' => 90,
+            'dinilai_oleh' => $kelas->guru_pembuat_id, 'dinilai_at' => now()]);
+        $this->actingAs($kelas->pembuat->user)->deleteJson($base.'/anggota/'.$memberId)->assertNoContent();
+        $this->assertDatabaseHas('anggota_kelas', ['id' => $memberId, 'status' => 'ditolak']);
+        $this->assertModelExists($submission);
+        $this->getJson($base.'/penilaian')->assertJsonPath('data.data.0.id', $grade->id)
+            ->assertJsonPath('data.data.0.siswa.diterima_di_kelas', false);
+        $this->actingAs($student->user)->getJson($base)->assertForbidden();
+    }
+
+    public function test_owner_can_archive_class_with_delete_and_preserve_tasks(): void
+    {
+        $kelas = KelasMapel::factory()->create();
+        $task = Tugas::factory()->create(['kelas_mapel_id' => $kelas->id]);
+
+        $this->actingAs($kelas->pembuat->user)->deleteJson('/api/v1/kelas-mapel/'.$kelas->id)->assertNoContent();
+
+        $this->assertDatabaseHas('kelas_mapel', ['id' => $kelas->id, 'status' => 'arsip']);
+        $this->assertModelExists($task);
     }
 
     public function test_owner_cannot_remove_their_own_whitelist_entry(): void
