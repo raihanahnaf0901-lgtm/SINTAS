@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AdminAplikasiController;
 use App\Http\Controllers\AdminSekolahController;
 use App\Http\Controllers\AnggotaKelasController;
 use App\Http\Controllers\Api\DashboardController;
@@ -18,6 +19,7 @@ use App\Http\Controllers\SekolahController;
 use App\Http\Controllers\UjianController;
 use App\Http\Controllers\WhitelistGuruKelasController;
 use App\Http\Middleware\EnsureActiveAccount;
+use App\Http\Middleware\EnsureApplicationAdmin;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->middleware(['web', 'auth', EnsureActiveAccount::class])->group(function (): void {
@@ -69,6 +71,23 @@ Route::prefix('v1')->middleware(['web', 'auth', EnsureActiveAccount::class])->gr
         Route::get('rekap/{rekap}', [RekapController::class, 'show']);
         Route::put('rekap/{rekap}', [RekapController::class, 'update']);
         Route::put('rekap/{rekap}/komponen/{komponen}/manual', [RekapController::class, 'manual']);
+    });
+});
+
+Route::prefix('v1/admin-aplikasi')->group(function (): void {
+    Route::post('login', [AdminAplikasiController::class, 'login'])->middleware('throttle:10,1,sintas-admin-login');
+    Route::middleware(['auth:sanctum', EnsureApplicationAdmin::class, 'throttle:120,1,sintas-admin'])->group(function (): void {
+        Route::get('session', [AdminAplikasiController::class, 'session']);
+        Route::post('logout', [AdminAplikasiController::class, 'logout']);
+        Route::patch('password', [AdminAplikasiController::class, 'password'])->middleware('throttle:5,1,sintas-admin-password');
+        Route::get('overview', [AdminAplikasiController::class, 'overview']);
+        Route::get('schools', [AdminAplikasiController::class, 'schools']);
+        Route::patch('schools/{school}', [AdminAplikasiController::class, 'updateSchool']);
+        Route::get('users', [AdminAplikasiController::class, 'users']);
+        Route::patch('users/{account}', [AdminAplikasiController::class, 'updateUser']);
+        Route::get('otp', [AdminAplikasiController::class, 'otp']);
+        Route::get('activity', [AdminAplikasiController::class, 'activity']);
+        Route::get('audit', [AdminAplikasiController::class, 'audit']);
     });
 });
 

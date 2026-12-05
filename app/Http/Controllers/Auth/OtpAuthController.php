@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
@@ -43,6 +44,10 @@ class OtpAuthController extends Controller
                 'jenis_guru' => ['required', Rule::in(['guru_mapel', 'guru_piket'])],
             ] : []),
         ]);
+        if (str_ends_with($data['email'], '@smk.belar.id')) {
+            throw ValidationException::withMessages(['email' => 'Periksa domain email. Untuk akun belajar SMK, gunakan @smk.belajar.id.']);
+        }
+
         try {
             DB::transaction(function () use ($request, $data, $role, $otp): User {
                 $existing = User::query()->where('email', $data['email'])->lockForUpdate()->first();
@@ -147,13 +152,20 @@ class OtpAuthController extends Controller
     {
         $this->normalizeEmail($request);
         $data = $request->validate(['email' => ['required', 'email']]);
-        $user = User::query()->where('email', $data['email'])->where('status', 'aktif')->whereIn('role', ['siswa', 'guru'])->first();
+        $user = User::query()->where('email', $data['email'])->whereIn('status', ['pending', 'aktif'])->whereIn('role', ['siswa', 'guru'])->first();
         if ($user) {
             $otp->send($user, 'reset_password');
+        } else {
+            Log::notice('Password reset OTP not issued', [
+                'recipient_domain' => substr(strrchr($data['email'], '@'), 1),
+                'recipient_hash' => hash_hmac('sha256', $data['email'], (string) config('app.key')),
+                'reason' => 'unknown_or_ineligible_account',
+            ]);
         }
 
-        return response()->json(['message' => 'Jika akun terdaftar dan aktif, kode reset password akan dikirim.',
-            'resend_after_seconds' => config('otp.resend_after_seconds')], 202);
+        return response()->json(['message' => 'Jika email terdaftar dan akun tidak dinonaktifkan, kode pemulihan telah diserahkan ke server email. Periksa kotak masuk dan folder spam.',
+            'resend_after_seconds' => config('otp.resend_after_seconds'),
+            'expires_in_minutes' => max(1, (int) config('otp.expires_minutes'))], 202);
     }
 
     public function resetPassword(Request $request, OtpService $otp): JsonResponse
@@ -163,7 +175,8 @@ class OtpAuthController extends Controller
             'password' => ['required', 'confirmed', Password::min(8)]]);
         $user = User::query()->where('email', $data['email'])->first();
         if (! $user || ! $otp->consume($user, 'reset_password', $data['code'], function (User $locked) use ($data): void {
-            $locked->forceFill(['password' => $data['password'], 'remember_token' => Str::random(60)])->save();
+            $locked->forceFill(['password' => $data['password'], 'remember_token' => Str::random(60),
+                'status' => 'aktif', 'email_verified_at' => $locked->email_verified_at ?? now()])->save();
             $locked->otpVerifications()->whereNull('used_at')->update(['used_at' => now()]);
             if (config('session.driver') === 'database') {
                 DB::connection(config('session.connection'))->table(config('session.table', 'sessions'))->where('user_id', $locked->id)->delete();

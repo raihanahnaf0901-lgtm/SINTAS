@@ -4,10 +4,17 @@ namespace App\Notifications;
 
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
+use Illuminate\Support\Str;
+use Symfony\Component\Mime\Email;
 
 class KodeVerifikasiAkun extends Notification
 {
-    public function __construct(public readonly string $code, public readonly string $purpose, public readonly int $minutes) {}
+    public readonly string $reference;
+
+    public function __construct(public readonly string $code, public readonly string $purpose, public readonly int $minutes)
+    {
+        $this->reference = (string) Str::uuid();
+    }
 
     public function via(object $notifiable): array
     {
@@ -23,9 +30,13 @@ class KodeVerifikasiAkun extends Notification
         };
 
         return (new MailMessage)->subject('Kode Verifikasi '.$label.' SINTAS')
-            ->greeting('Halo, '.$notifiable->name.'!')
-            ->line('Kode verifikasi: '.$this->code)
-            ->line('Kode berlaku '.$this->minutes.' menit dan hanya dapat digunakan sekali.')
-            ->line('Jangan bagikan kode ini. Abaikan jika Anda tidak mengajukan permintaan ini.');
+            ->view(['html' => 'emails.otp', 'text' => 'emails.otp-text'], [
+                'recipientName' => $notifiable->name, 'code' => $this->code,
+                'minutes' => $this->minutes, 'purposeLabel' => $label,
+            ])
+            ->withSymfonyMessage(function (Email $message): void {
+                $message->getHeaders()->addTextHeader('X-Sintas-Otp-Reference', $this->reference);
+                $message->getHeaders()->addTextHeader('X-Sintas-Otp-Purpose', $this->purpose);
+            });
     }
 }
