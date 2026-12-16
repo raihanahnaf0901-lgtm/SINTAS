@@ -36,7 +36,7 @@ class LearningPageTest extends TestCase
     public function test_teacher_dashboard_counts_only_accessible_active_classes_and_owned_requests(): void
     {
         $this->freezeTime();
-        $owned = KelasMapel::factory()->create();
+        $owned = KelasMapel::factory()->create(['guru_pembuat_id' => Guru::factory()->inSchool()]);
         $shared = KelasMapel::factory()->create();
         $archived = KelasMapel::factory()->create(['guru_pembuat_id' => $owned->guru_pembuat_id, 'status' => 'arsip']);
         $unrelated = KelasMapel::factory()->create();
@@ -107,25 +107,28 @@ class LearningPageTest extends TestCase
 
         $this->actingAs($kelas->pembuat->user)->get('/mata-pelajaran/'.$kelas->id.'/pengaturan')
             ->assertInertia(fn (Assert $page) => $page->component('SubjectTasks')->where('section', 'pengaturan')
-                ->where('kelasMapel.id', $kelas->id)->where('permissions', [
-                    'manageAcademic' => true, 'reviewMembers' => true, 'update' => true,
-                    'submit' => false, 'viewRekap' => true, 'isTeacher' => true,
-                ]));
+                ->where('kelasMapel.id', $kelas->id)->where('permissions.manageAcademic', true)
+                ->where('permissions.reviewMembers', true)->where('permissions.update', true)
+                ->where('permissions.submit', false)->where('permissions.viewRekap', true)
+                ->where('permissions.isTeacher', true)->where('permissions.createTask', true)
+                ->where('permissions.classRole', 'guru_pengajar'));
         $this->get('/data-sekolah')->assertInertia(fn (Assert $page) => $page->component('School'));
     }
 
-    public function test_whitelisted_mapel_teacher_can_teach_but_cannot_open_owner_settings(): void
+    public function test_whitelisted_teacher_can_create_tasks_but_cannot_open_grades_or_owner_settings(): void
     {
         $kelas = KelasMapel::factory()->create();
         $guru = Guru::factory()->create();
         $this->whitelist($kelas, $guru);
 
-        $this->actingAs($guru->user)->get('/mata-pelajaran/'.$kelas->id.'/rekap')
-            ->assertInertia(fn (Assert $page) => $page->component('SubjectTasks')->where('section', 'rekap')
-                ->where('permissions', [
-                    'manageAcademic' => true, 'reviewMembers' => false, 'update' => false,
-                    'submit' => false, 'viewRekap' => true, 'isTeacher' => true,
-                ])->missing('kelasMapel.kode_kelas')->missing('kelasMapel.invite_token'));
+        $this->actingAs($guru->user)->get('/mata-pelajaran/'.$kelas->id.'/tugas')
+            ->assertInertia(fn (Assert $page) => $page->component('SubjectTasks')->where('section', 'tugas')
+                ->where('permissions.manageAcademic', false)->where('permissions.reviewMembers', false)
+                ->where('permissions.update', false)->where('permissions.submit', false)
+                ->where('permissions.viewRekap', false)->where('permissions.isTeacher', true)
+                ->where('permissions.createTask', true)->where('permissions.classRole', 'guru_piket')
+                ->missing('kelasMapel.kode_kelas')->missing('kelasMapel.invite_token'));
+        $this->get('/mata-pelajaran/'.$kelas->id.'/rekap')->assertForbidden();
         $this->get('/mata-pelajaran/'.$kelas->id.'/pengaturan')->assertForbidden();
     }
 
@@ -137,13 +140,27 @@ class LearningPageTest extends TestCase
 
         $this->actingAs($guru->user)->get('/mata-pelajaran/'.$kelas->id.'/anggota')
             ->assertInertia(fn (Assert $page) => $page->component('SubjectTasks')->where('section', 'anggota')
-                ->where('permissions', [
-                    'manageAcademic' => false, 'reviewMembers' => false, 'update' => false,
-                    'submit' => false, 'viewRekap' => false, 'isTeacher' => true,
-                ]));
+                ->where('permissions.manageAcademic', false)->where('permissions.reviewMembers', false)
+                ->where('permissions.update', false)->where('permissions.submit', false)
+                ->where('permissions.viewRekap', false)->where('permissions.isTeacher', true)
+                ->where('permissions.createTask', true)->where('permissions.classRole', 'guru_piket'));
         $this->get('/mata-pelajaran/'.$kelas->id.'/rekap')->assertForbidden();
         $this->get('/mata-pelajaran/'.$kelas->id.'/pengaturan')->assertForbidden();
         $this->get('/data-sekolah')->assertInertia(fn (Assert $page) => $page->component('School'));
+    }
+
+    public function test_grade_overview_lists_only_classes_where_each_user_can_view_grades(): void
+    {
+        $owned = KelasMapel::factory()->create();
+        $shared = KelasMapel::factory()->create();
+        $this->whitelist($shared, $owned->pembuat);
+        $student = $this->member($shared);
+        $endpoint = '/api/v1/kelas-mapel';
+
+        $this->actingAs($owned->pembuat->user)->getJson($endpoint)->assertJsonCount(2, 'data.data');
+        $this->getJson($endpoint.'?section=nilai')->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.id', $owned->id);
+        $this->actingAs($student->user)->getJson($endpoint.'?section=nilai')
+            ->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.id', $shared->id);
     }
 
     public function test_student_can_open_own_class_rekap_but_not_members_or_settings(): void
@@ -153,10 +170,11 @@ class LearningPageTest extends TestCase
 
         $this->actingAs($student->user)->get('/mata-pelajaran/'.$kelas->id.'/rekap')
             ->assertInertia(fn (Assert $page) => $page->component('SubjectTasks')->where('section', 'rekap')
-                ->where('permissions', [
-                    'manageAcademic' => false, 'reviewMembers' => false, 'update' => false,
-                    'submit' => true, 'viewRekap' => true, 'isTeacher' => false,
-                ])->missing('kelasMapel.kode_kelas')->missing('kelasMapel.invite_token'));
+                ->where('permissions.manageAcademic', false)->where('permissions.reviewMembers', false)
+                ->where('permissions.update', false)->where('permissions.submit', true)
+                ->where('permissions.viewRekap', true)->where('permissions.isTeacher', false)
+                ->where('permissions.createTask', false)->where('permissions.classRole', null)
+                ->missing('kelasMapel.kode_kelas')->missing('kelasMapel.invite_token'));
         $this->get('/mata-pelajaran/'.$kelas->id.'/anggota')->assertForbidden();
         $this->get('/mata-pelajaran/'.$kelas->id.'/pengaturan')->assertForbidden();
         $this->get('/data-sekolah')->assertForbidden();

@@ -25,6 +25,7 @@
         "@laravel/multiplex": "^0.4.1"
     },
     "dependencies": {
-        "@inertiajs/react": "^3.7.0"
+        "@inertiajs/react": "^3.7.0",
+        "lenis": "^1.3.30"
     }
 }

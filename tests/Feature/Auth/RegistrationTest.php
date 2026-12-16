@@ -112,14 +112,12 @@ class RegistrationTest extends TestCase
         $this->get('/register?role=admin')->assertInertia(fn (Assert $page) => $page->where('initialRole', 'siswa'));
     }
 
-    #[TestWith(['guru_mapel'])]
-    #[TestWith(['guru_piket'])]
-    public function test_teacher_registers_with_profile_and_only_gets_access_after_otp(string $type): void
+    public function test_teacher_registers_without_a_class_role_and_only_gets_access_after_otp(): void
     {
         Notification::fake();
         $otherClass = KelasMapel::factory()->create();
         $this->postJson(route('guru-registration-code.store'), $this->teacherData([
-            'email' => ' GURU.BARU@GMAIL.COM ', 'jenis_guru' => $type, 'role' => 'admin', 'status' => 'aktif',
+            'email' => ' GURU.BARU@GMAIL.COM ', 'role' => 'admin', 'status' => 'aktif',
         ]))->assertAccepted();
 
         $user = User::where('email', 'guru.baru@gmail.com')->sole();
@@ -129,7 +127,7 @@ class RegistrationTest extends TestCase
         $this->assertNull($user->siswa);
         $this->assertTrue(Hash::check('private-password', $user->password));
         $this->assertDatabaseHas('guru', ['user_id' => $user->id, 'nama_lengkap' => 'Guru Baru',
-            'nip' => '001234567890123456', 'gelar' => 'S.Pd.', 'jenis_guru' => $type]);
+            'nip' => '0012345678', 'gelar' => 'S.Pd.', 'jenis_guru' => 'guru_mapel']);
         $this->assertGuest();
         $this->postJson(route('login'), ['role' => 'guru', 'email' => $user->email, 'password' => 'private-password'])
             ->assertUnprocessable()->assertJsonValidationErrors('email');
@@ -140,9 +138,9 @@ class RegistrationTest extends TestCase
         $this->assertAuthenticatedAs($user);
         $this->assertSame('aktif', $user->fresh()->status);
         $this->assertNotNull($user->fresh()->email_verified_at);
-        $this->get('/dashboard')->assertInertia(fn (Assert $page) => $page->component('TeacherDashboard'));
+        $this->get('/dashboard')->assertRedirect(route('profile.edit').'#sekolah-mengajar');
         $this->getJson('/api/v1/kelas-mapel/'.$otherClass->id)->assertForbidden();
-        $this->assertFalse($user->fresh()->can('create', KelasMapel::class));
+        $this->assertTrue($user->fresh()->can('create', KelasMapel::class));
         $this->assertCount(0, $user->fresh()->guru->keanggotaanSekolah);
         $this->post(route('logout'))->assertRedirect('/');
         $this->post(route('login'), ['role' => 'guru', 'email' => $user->email, 'password' => 'private-password'])
@@ -150,10 +148,13 @@ class RegistrationTest extends TestCase
         $this->assertAuthenticatedAs($user);
     }
 
-    public function test_teacher_registration_rejects_duplicate_nip_without_creating_account(): void
+    #[TestWith(['aktif'])]
+    #[TestWith(['pending'])]
+    public function test_teacher_registration_rejects_duplicate_nip_without_creating_account(string $status): void
     {
         Notification::fake();
-        $existing = Guru::factory()->create(['nip' => '001234567890123456']);
+        $existing = Guru::factory()->create(['nip' => '0012345678']);
+        $existing->user->update(['status' => $status]);
 
         $this->postJson(route('guru-registration-code.store'), $this->teacherData())->assertUnprocessable()
             ->assertJsonPath('errors.nip.0', 'NIP sudah digunakan oleh akun guru lain.');
@@ -163,12 +164,90 @@ class RegistrationTest extends TestCase
         Notification::assertNothingSent();
     }
 
-    public function test_teacher_registration_validates_required_profile_and_type(): void
+    public function test_teacher_registration_validates_required_profile(): void
     {
         Notification::fake();
         $this->postJson(route('guru-registration-code.store'), $this->teacherData([
-            'nip' => '', 'jenis_guru' => 'admin', 'gelar' => str_repeat('a', 51),
-        ]))->assertUnprocessable()->assertJsonValidationErrors(['nip', 'jenis_guru', 'gelar']);
+            'nip' => '', 'gelar' => str_repeat('a', 51),
+        ]))->assertUnprocessable()->assertJsonValidationErrors(['nip', 'gelar']);
+        $this->assertDatabaseMissing('users', ['email' => 'guru.baru@gmail.com']);
+        Notification::assertNothingSent();
+    }
+
+    public function test_teacher_can_reuse_deleted_account_nip_without_inheriting_its_classrooms(): void
+    {
+        Notification::fake();
+        $orphan = Guru::factory()->create(['user_id' => null, 'nip' => '0012345678']);
+        $classroom = KelasMapel::factory()->create(['guru_pembuat_id' => $orphan->id]);
+
+        $this->postJson(route('guru-registration-code.store'), $this->teacherData())->assertAccepted();
+
+        $user = User::where('email', 'guru.baru@gmail.com')->sole();
+        $this->assertNotSame($orphan->id, $user->guru->id);
+        $this->assertNull($orphan->fresh()->nip);
+        $this->assertNull($orphan->fresh()->user_id);
+        $this->assertDatabaseHas('guru', ['user_id' => $user->id, 'nip' => '0012345678']);
+        $this->assertDatabaseHas('kelas_mapel', ['id' => $classroom->id, 'guru_pembuat_id' => $orphan->id]);
+        $code = Notification::sent($user, KodeVerifikasiAkun::class)->sole()->code;
+        $this->postJson(route('guru-registration.verify'), ['email' => $user->email, 'code' => $code])->assertOk();
+        $this->getJson('/api/v1/kelas-mapel/'.$classroom->id)->assertForbidden();
+        $this->assertFalse($user->fresh()->can('manageAcademic', $classroom));
+    }
+
+    public function test_failed_teacher_registration_restores_deleted_account_nip(): void
+    {
+        Notification::shouldReceive('send')->once()->andThrow(new \RuntimeException('SMTP unavailable'));
+        $orphan = Guru::factory()->create(['user_id' => null, 'nip' => '0012345678']);
+
+        $this->postJson(route('guru-registration-code.store'), $this->teacherData())->assertUnprocessable()
+            ->assertJsonValidationErrors('email');
+
+        $this->assertDatabaseHas('guru', ['id' => $orphan->id, 'user_id' => null, 'nip' => '0012345678']);
+        $this->assertDatabaseMissing('users', ['email' => 'guru.baru@gmail.com']);
+        $this->assertDatabaseCount('guru', 1);
+        $this->assertDatabaseCount('otp_verifications', 0);
+    }
+
+    public function test_pending_teacher_can_change_to_a_deleted_account_nip(): void
+    {
+        Notification::fake();
+        $orphan = Guru::factory()->create(['user_id' => null, 'nip' => '0012345679']);
+        $this->postJson(route('guru-registration-code.store'), $this->teacherData())->assertAccepted();
+        $user = User::where('email', 'guru.baru@gmail.com')->sole();
+        $this->travel(16)->seconds();
+
+        $this->postJson(route('guru-registration-code.store'), $this->teacherData(['nip' => '0012345679']))
+            ->assertAccepted();
+
+        $this->assertNull($orphan->fresh()->nip);
+        $this->assertDatabaseHas('guru', ['user_id' => $user->id, 'nip' => '0012345679']);
+        $this->assertDatabaseCount('guru', 2);
+        $this->assertDatabaseCount('users', 1);
+        Notification::assertSentToTimes($user, KodeVerifikasiAkun::class, 2);
+    }
+
+    public function test_teacher_registration_preserves_eighteen_digit_nip_with_leading_zeroes(): void
+    {
+        Notification::fake();
+
+        $this->postJson(route('guru-registration-code.store'), $this->teacherData(['nip' => '001234567890123456']))
+            ->assertAccepted();
+
+        $user = User::where('email', 'guru.baru@gmail.com')->sole();
+        $this->assertSame('001234567890123456', $user->guru->nip);
+        $this->assertDatabaseHas('guru', ['user_id' => $user->id, 'nip' => '001234567890123456']);
+        Notification::assertSentTo($user, KodeVerifikasiAkun::class);
+    }
+
+    #[TestWith(['1234567890123456789'])]
+    #[TestWith(['12345abc'])]
+    public function test_teacher_registration_rejects_invalid_nip(string $nip): void
+    {
+        Notification::fake();
+
+        $this->postJson(route('guru-registration-code.store'), $this->teacherData(['nip' => $nip]))
+            ->assertUnprocessable()->assertJsonValidationErrors('nip');
+
         $this->assertDatabaseMissing('users', ['email' => 'guru.baru@gmail.com']);
         Notification::assertNothingSent();
     }
@@ -182,11 +261,11 @@ class RegistrationTest extends TestCase
         $this->travel(16)->seconds();
 
         $this->postJson(route('guru-registration-code.store'), $this->teacherData([
-            'name' => 'Nama Diperbaiki', 'nip' => '001234567890123457', 'gelar' => '',
+            'name' => 'Nama Diperbaiki', 'nip' => '0012345679', 'gelar' => '',
         ]))->assertAccepted();
 
         $this->assertSame('Nama Diperbaiki', $user->fresh()->name);
-        $this->assertDatabaseHas('guru', ['user_id' => $user->id, 'nama_lengkap' => 'Nama Diperbaiki', 'nip' => '001234567890123457', 'gelar' => null]);
+        $this->assertDatabaseHas('guru', ['user_id' => $user->id, 'nama_lengkap' => 'Nama Diperbaiki', 'nip' => '0012345679', 'gelar' => null]);
         $this->assertDatabaseCount('users', 1);
         $this->assertDatabaseCount('guru', 1);
         $this->assertNotNull($firstOtp->fresh()->used_at);
@@ -246,8 +325,8 @@ class RegistrationTest extends TestCase
 
     private function teacherData(array $overrides = []): array
     {
-        return [...['name' => 'Guru Baru', 'email' => 'guru.baru@gmail.com', 'nip' => '001234567890123456',
-            'gelar' => 'S.Pd.', 'jenis_guru' => 'guru_mapel', 'password' => 'private-password',
+        return [...['name' => 'Guru Baru', 'email' => 'guru.baru@gmail.com', 'nip' => '0012345678',
+            'gelar' => 'S.Pd.', 'password' => 'private-password',
             'password_confirmation' => 'private-password'], ...$overrides];
     }
 }

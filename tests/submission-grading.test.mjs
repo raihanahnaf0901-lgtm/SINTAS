@@ -6,7 +6,7 @@ import { createServer } from 'vite';
 
 const server = await createServer({ server: { middlewareMode: true, hmr: false } });
 after(() => server.close());
-const { GradeSummary, GradeEditor } = await server.ssrLoadModule('/resources/js/Pages/Classroom/GradesPanel.jsx');
+const { default: GradesPanel, GradeSummary, GradeEditor, PendingSubmissionCard } = await server.ssrLoadModule('/resources/js/Pages/Classroom/GradesPanel.jsx');
 const { SubmissionAssessment, TaskCard } = await server.ssrLoadModule('/resources/js/Pages/Classroom/TasksPanel.jsx');
 const render = (Component, props) => renderToStaticMarkup(createElement(Component, props));
 
@@ -55,4 +55,33 @@ test('student task cards show assessment without download or teacher edit button
     assert.match(html, /Penilaian/);
     assert.match(html, />85<span/);
     assert.doesNotMatch(html, /Unduh berkas|Periksa berkas|Beri nilai|Edit nilai|type="number"/);
+});
+
+test('only teachers who can grade an active class see the pending submission list', () => {
+    const classroom = { id: 3, status: 'aktif' };
+    const owner = { isTeacher: true, manageAcademic: true };
+    const viewer = { isTeacher: true, manageAcademic: false };
+
+    assert.match(render(GradesPanel, { kelasMapel: classroom, permissions: owner }), /Pengumpulan belum dinilai/);
+    assert.doesNotMatch(render(GradesPanel, { kelasMapel: classroom, permissions: viewer }), /Pengumpulan belum dinilai/);
+    assert.doesNotMatch(render(GradesPanel, { kelasMapel: { ...classroom, status: 'arsip' }, permissions: owner }), /Pengumpulan belum dinilai/);
+});
+
+test('pending submission displays the student answer and opens grading for the matching task', () => {
+    const base = '/api/v1/kelas-mapel/3';
+    const submission = { id: 1, siswa_id: 7, tugas_id: 8, siswa: { nama_lengkap: 'Siswa Satu', nis: '0012' },
+        tugas: { judul: 'Tugas Satu' }, status: 'terlambat', submitted_at: '2026-10-01T12:00:00Z',
+        catatan_siswa: '<script>Jawaban</script>', has_file: true };
+    const card = render(PendingSubmissionCard, { base, submission });
+    const editing = render(PendingSubmissionCard, { base, submission, editing: true });
+
+    assert.match(card, /Siswa Satu · NIS 0012/);
+    assert.match(card, /Tugas Satu/);
+    assert.match(card, /Dikumpulkan terlambat/);
+    assert.match(card, /&lt;script&gt;Jawaban&lt;\/script&gt;/);
+    assert.match(card, /href="\/api\/v1\/pengumpulan\/1\/file"/);
+    assert.match(card, /Beri nilai/);
+    assert.match(editing, /Tugas · Tugas Satu/);
+    assert.match(editing, /Simpan nilai/);
+    assert.doesNotMatch(editing, /<select|Beri nilai/);
 });

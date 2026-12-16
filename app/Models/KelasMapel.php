@@ -50,10 +50,14 @@ class KelasMapel extends Model
                 ->where('guru_id', $user->guru->id)->where('status', 'aktif'));
 
             return $query->where(function (Builder $rooms) use ($schoolIds, $adminSchoolIds, $user, $whitelisted): void {
-                $rooms->where(fn (Builder $legacy) => $whitelisted($legacy->whereNull('sekolah_id')));
+                $rooms->where(function (Builder $standalone) use ($user, $whitelisted): void {
+                    $standalone->whereNull('sekolah_id')->where(function (Builder $allowed) use ($user, $whitelisted): void {
+                        $whitelisted($allowed)->orWhere('guru_pembuat_id', $user->guru->id);
+                    });
+                });
                 $rooms->orWhere(function (Builder $schoolRooms) use ($schoolIds, $adminSchoolIds, $user, $whitelisted): void {
                     $schoolRooms->whereIn('sekolah_id', $schoolIds)->where(function (Builder $allowed) use ($adminSchoolIds, $user, $whitelisted): void {
-                        $whitelisted($allowed);
+                        $whitelisted($allowed)->orWhere('guru_pembuat_id', $user->guru->id);
                         if ($user->hasRole('admin_sekolah')) {
                             $allowed->orWhereIn('sekolah_id', $adminSchoolIds);
                         }

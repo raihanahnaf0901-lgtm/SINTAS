@@ -8,7 +8,6 @@ use App\Models\KelasMapel;
 use App\Models\PembayaranSekolah;
 use App\Models\Sekolah;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -18,70 +17,24 @@ class SchoolPaymentTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const CHECKOUT = 'https://app.sandbox.midtrans.com/snap/v1/transactions';
-
     protected function setUp(): void
     {
         parent::setUp();
         config([
             'school-subscriptions.sandbox' => true,
             'school-subscriptions.server_key' => 'sandbox-test-key',
-            'school-subscriptions.plans' => [
-                'test-plan' => ['name' => 'Paket pengujian', 'amount' => 100000, 'duration_days' => 30],
-                'bulanan' => ['name' => 'Langganan sekolah bulanan', 'amount' => 75000, 'duration_months' => 1, 'duration_days' => null],
-            ],
         ]);
     }
 
-    public function test_checkout_uses_server_prices_and_reuses_the_existing_pending_order(): void
+    public function test_school_payment_checkout_is_no_longer_available_to_the_founder(): void
     {
-        $school = $this->pendingSchool();
+        $school = Sekolah::factory()->withAdmin()->create();
         Http::preventStrayRequests();
-        Http::fake([self::CHECKOUT => Http::response([
-            'token' => 'test-token', 'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/test-token',
-        ], 201)]);
+        Http::fake();
 
-        $first = $this->actingAs($school->admin->user)->postJson("/api/v1/sekolah/{$school->id}/pembayaran", [
-            'plan_code' => 'test-plan', 'amount' => 1, 'duration_days' => 999,
-        ])->assertCreated()->assertJsonPath('data.status', 'pending');
-        $this->postJson("/api/v1/sekolah/{$school->id}/pembayaran", ['plan_code' => 'test-plan'])
-            ->assertCreated()->assertJsonPath('data.id', $first->json('data.id'));
-
-        Http::assertSentCount(1);
-        Http::assertSent(fn (ClientRequest $request): bool => $request->method() === 'POST'
-            && $request['transaction_details']['gross_amount'] === 100000
-            && $request->hasHeader('Authorization', 'Basic '.base64_encode('sandbox-test-key:')));
-        $this->assertDatabaseCount('pembayaran_sekolah', 1);
-        $this->assertDatabaseHas('pembayaran_sekolah', ['amount' => 100000, 'duration_days' => 30]);
-        $this->assertSame('pending', $school->fresh()->status);
-        $this->assertFalse($school->admin->user->fresh()->hasRole('admin_sekolah'));
-    }
-
-    public function test_checkout_requires_authentication_and_school_owner_authorization(): void
-    {
-        $school = $this->pendingSchool();
-        $otherTeacher = Guru::factory()->create();
-        Http::preventStrayRequests();
-
-        $this->postJson("/api/v1/sekolah/{$school->id}/pembayaran", ['plan_code' => 'test-plan'])->assertUnauthorized();
-        $this->actingAs($otherTeacher->user)
-            ->postJson("/api/v1/sekolah/{$school->id}/pembayaran", ['plan_code' => 'test-plan'])->assertForbidden();
-
-        $this->assertDatabaseCount('pembayaran_sekolah', 0);
-        Http::assertNothingSent();
-    }
-
-    #[TestWith(['plans', [], 'plan_code'])]
-    #[TestWith(['server_key', '', 'payment'])]
-    public function test_unconfigured_checkout_does_not_create_payment_or_call_gateway(string $key, mixed $value, string $field): void
-    {
-        config(['school-subscriptions.'.$key => $value]);
-        $school = $this->pendingSchool();
-        Http::preventStrayRequests();
-
-        $this->actingAs($school->admin->user)->postJson("/api/v1/sekolah/{$school->id}/pembayaran", ['plan_code' => 'test-plan'])
-            ->assertUnprocessable()->assertJsonValidationErrors($field);
-
+        $this->actingAs($school->admin->user)->postJson("/api/v1/sekolah/{$school->id}/pembayaran", [
+            'plan_code' => 'bulanan',
+        ])->assertNotFound();
         $this->assertDatabaseCount('pembayaran_sekolah', 0);
         Http::assertNothingSent();
     }
@@ -125,6 +78,21 @@ class SchoolPaymentTest extends TestCase
         $this->assertDatabaseHas('kelas_mapel', ['id' => $assignedElsewhere->id, 'sekolah_id' => $otherSchool->id]);
         $this->assertDatabaseHas('kelas_mapel', ['id' => $otherTeachersClass->id, 'sekolah_id' => null]);
         Http::assertSentCount(1);
+    }
+
+    public function test_late_payment_does_not_move_classes_into_an_already_active_school(): void
+    {
+        $school = Sekolah::factory()->withAdmin()->create(['subscription_ends_at' => null]);
+        $class = KelasMapel::factory()->create(['guru_pembuat_id' => $school->admin_guru_id]);
+        $payment = PembayaranSekolah::factory()->for($school, 'sekolah')->create();
+        Http::preventStrayRequests();
+        Http::fake([$this->statusUrl($payment) => Http::response($this->verifiedStatus($payment))]);
+
+        $this->postJson('/api/payments/midtrans/notification', $this->notification($payment))->assertOk();
+
+        $this->assertSame('paid', $payment->refresh()->status);
+        $this->assertSame('aktif', $school->refresh()->status);
+        $this->assertNull($class->refresh()->sekolah_id);
     }
 
     public function test_forged_signature_is_rejected_without_gateway_request(): void
@@ -228,40 +196,6 @@ class SchoolPaymentTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_ambiguous_checkout_timeout_does_not_create_a_second_order(): void
-    {
-        $school = $this->pendingSchool();
-        Http::preventStrayRequests();
-        Http::fake([self::CHECKOUT => Http::failedConnection()]);
-
-        $this->actingAs($school->admin->user)->postJson("/api/v1/sekolah/{$school->id}/pembayaran", ['plan_code' => 'test-plan'])
-            ->assertUnprocessable()->assertJsonValidationErrors('payment');
-        $this->postJson("/api/v1/sekolah/{$school->id}/pembayaran", ['plan_code' => 'test-plan'])
-            ->assertUnprocessable()->assertJsonValidationErrors('payment');
-
-        $this->assertDatabaseCount('pembayaran_sekolah', 1);
-        $this->assertDatabaseHas('pembayaran_sekolah', ['status' => 'creating']);
-        Http::assertSentCount(1);
-    }
-
-    public function test_known_gateway_validation_failure_allows_explicit_retry(): void
-    {
-        $school = $this->pendingSchool();
-        Http::preventStrayRequests();
-        Http::fake([self::CHECKOUT => Http::sequence()
-            ->push(['error_messages' => ['private-provider-error']], 400)
-            ->push(['redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/retry'], 201)]);
-
-        $this->actingAs($school->admin->user)->postJson("/api/v1/sekolah/{$school->id}/pembayaran", ['plan_code' => 'test-plan'])
-            ->assertUnprocessable()->assertDontSee('private-provider-error');
-        $this->postJson("/api/v1/sekolah/{$school->id}/pembayaran", ['plan_code' => 'test-plan'])
-            ->assertCreated()->assertJsonPath('data.status', 'pending');
-
-        $this->assertDatabaseCount('pembayaran_sekolah', 2);
-        $this->assertDatabaseHas('pembayaran_sekolah', ['status' => 'failed']);
-        Http::assertSentCount(2);
-    }
-
     public function test_status_404_keeps_ambiguous_attempt_without_assuming_payment_failed(): void
     {
         $school = $this->pendingSchool();
@@ -303,53 +237,6 @@ class SchoolPaymentTest extends TestCase
         $this->assertNull($payment->fresh()->activated_at);
         $this->assertFalse($school->admin->user->fresh()->hasRole('admin_sekolah'));
         Http::assertSentCount(1);
-    }
-
-    public function test_checkout_rejects_redirects_outside_midtrans(): void
-    {
-        $school = $this->pendingSchool();
-        Http::preventStrayRequests();
-        Http::fake([self::CHECKOUT => Http::response(['redirect_url' => 'https://evil.example/checkout'], 201)]);
-
-        $this->actingAs($school->admin->user)->postJson("/api/v1/sekolah/{$school->id}/pembayaran", ['plan_code' => 'test-plan'])
-            ->assertUnprocessable()->assertJsonValidationErrors('payment')->assertDontSee('evil.example');
-
-        $this->assertDatabaseHas('pembayaran_sekolah', ['status' => 'creating', 'checkout_url' => null]);
-        Http::assertSentCount(1);
-    }
-
-    public function test_monthly_checkout_is_separate_for_each_school_of_the_same_founder(): void
-    {
-        $owner = Guru::factory()->create();
-        $firstSchool = $this->pendingSchool($owner);
-        $secondSchool = $this->pendingSchool($owner);
-        Http::preventStrayRequests();
-        Http::fake([self::CHECKOUT => fn (ClientRequest $request) => Http::response([
-            'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/'.$request['transaction_details']['order_id'],
-        ], 201)]);
-
-        $first = $this->actingAs($owner->user)->postJson("/api/v1/sekolah/{$firstSchool->id}/pembayaran", [
-            'plan_code' => 'bulanan', 'amount' => 1, 'duration_days' => 999, 'duration_months' => 99,
-        ])->assertCreated()->assertJsonPath('data.amount', 75000)
-            ->assertJsonPath('data.duration_months', 1)->assertJsonPath('data.duration_days', null);
-        $second = $this->postJson("/api/v1/sekolah/{$secondSchool->id}/pembayaran", ['plan_code' => 'bulanan'])
-            ->assertCreated()->assertJsonPath('data.amount', 75000)
-            ->assertJsonPath('data.duration_months', 1)->assertJsonPath('data.duration_days', null);
-        $this->postJson("/api/v1/sekolah/{$firstSchool->id}/pembayaran", ['plan_code' => 'bulanan'])
-            ->assertCreated()->assertJsonPath('data.id', $first->json('data.id'));
-
-        $this->assertNotSame($first->json('data.order_id'), $second->json('data.order_id'));
-        $this->assertDatabaseCount('pembayaran_sekolah', 2);
-        $this->assertDatabaseHas('pembayaran_sekolah', [
-            'id' => $first->json('data.id'), 'sekolah_id' => $firstSchool->id, 'amount' => 75000,
-            'duration_months' => 1, 'duration_days' => null,
-        ]);
-        $this->assertDatabaseHas('pembayaran_sekolah', [
-            'id' => $second->json('data.id'), 'sekolah_id' => $secondSchool->id, 'amount' => 75000,
-            'duration_months' => 1, 'duration_days' => null,
-        ]);
-        Http::assertSentCount(2);
-        Http::assertNotSent(fn (ClientRequest $request): bool => $request['transaction_details']['gross_amount'] !== 75000);
     }
 
     #[TestWith(['2027-01-31 12:00:00', '2027-02-28 12:00:00'])]
@@ -456,24 +343,6 @@ class SchoolPaymentTest extends TestCase
 
         $this->assertSame('2027-02-28 12:00:00', $school->fresh()->subscription_ends_at->format('Y-m-d H:i:s'));
         Http::assertSentCount(1);
-    }
-
-    #[TestWith([30, 1])]
-    #[TestWith([null, null])]
-    #[TestWith([null, 0])]
-    #[TestWith([null, '1'])]
-    public function test_checkout_rejects_ambiguous_or_invalid_duration_configuration(?int $days, mixed $months): void
-    {
-        config(['school-subscriptions.plans.bulanan.duration_days' => $days,
-            'school-subscriptions.plans.bulanan.duration_months' => $months]);
-        $school = $this->pendingSchool();
-        Http::preventStrayRequests();
-
-        $this->actingAs($school->admin->user)->postJson("/api/v1/sekolah/{$school->id}/pembayaran", ['plan_code' => 'bulanan'])
-            ->assertUnprocessable()->assertJsonValidationErrors('plan_code');
-
-        $this->assertDatabaseCount('pembayaran_sekolah', 0);
-        Http::assertNothingSent();
     }
 
     private function pendingSchool(?Guru $owner = null): Sekolah

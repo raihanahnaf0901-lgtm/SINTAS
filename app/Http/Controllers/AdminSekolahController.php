@@ -39,7 +39,7 @@ class AdminSekolahController extends Controller
         $school = $this->school($request);
 
         return response()->json([
-            'school' => [...$school->toArray(), 'subscription_active' => $school->hasActiveSubscription()],
+            'school' => $school->only(['id', 'nama_sekolah', 'npsn', 'alamat', 'status', 'kode_sekolah', 'admin_guru_id']),
             'members' => $school->anggota()->with('guru:id,nama_lengkap,jenis_guru')->orderByDesc('requested_at')->get()
                 ->map(fn (KeanggotaanSekolah $member): array => [...$member->toArray(),
                     'jenis_guru' => $member->jenis_guru ?? $member->guru->jenis_guru]),

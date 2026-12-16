@@ -3,84 +3,79 @@ import { after, test } from 'node:test';
 import { createInertiaApp } from '@inertiajs/react';
 import { createElement } from 'react';
 import { renderToStaticMarkup, renderToString } from 'react-dom/server';
-import { createServer } from 'vite';
+import { build, createServer } from 'vite';
 
 const server = await createServer({ server: { middlewareMode: true, hmr: false } });
 after(() => server.close());
-const { checkoutDestination, RegisterSchoolForm, JoinSchoolForm, SchoolMembershipCard, PaymentHistory, SchoolEnrollmentNotice, SchoolSelector, SchoolOnboardingForms } = await server.ssrLoadModule('/resources/js/Pages/School.jsx');
+const { RegisterSchoolForm, SchoolMembershipCard, SchoolSelector, SchoolOnboardingForms } = await server.ssrLoadModule('/resources/js/Pages/School.jsx');
+const { JoinSchoolForm, SchoolEnrollmentNotice } = await server.ssrLoadModule('/resources/js/Components/SchoolUI.jsx');
 const { TeacherRow } = await server.ssrLoadModule('/resources/js/Pages/SchoolAdmin.jsx');
 const { SchoolAdminAccess, classroomTeacherAccess } = await server.ssrLoadModule('/resources/js/Pages/Classroom/MembersPanel.jsx');
-const { profileRoleLabel } = await server.ssrLoadModule('/resources/js/Pages/Profile/Edit.jsx');
+const { profileRoleLabel, TeacherSchoolProfile } = await server.ssrLoadModule('/resources/js/Pages/Profile/Edit.jsx');
 const { default: Subjects, CreateClassForm, classCreationPayload } = await server.ssrLoadModule('/resources/js/Pages/Subjects.jsx');
 const render = (Component, props) => renderToStaticMarkup(createElement(Component, props));
 globalThis.route = (name) => '/' + name;
 after(() => { delete globalThis.route; });
 
-test('school registration waits for plans and payment configuration', () => {
-    const noPlans = render(RegisterSchoolForm, { paymentReady: true });
-    const noKey = render(RegisterSchoolForm, { plans: [{ code: 'trial', name: 'Paket Uji', amount: 50000, duration_days: 30 }] });
-    assert.match(noPlans, /Paket langganan belum tersedia/);
-    assert.match(noPlans, /<button[^>]*disabled=""/);
-    assert.doesNotMatch(noPlans, /Rp/);
-    assert.match(noKey, /Konfigurasi Midtrans/);
-    assert.match(noKey, /<button[^>]*disabled=""/);
+test('the production manifest exposes School.jsx under the path used by Blade', async () => {
+    const result = await build({ build: { write: false }, logLevel: 'error' });
+    const manifestAsset = result.output.find((asset) => asset.fileName === 'manifest.json');
+
+    assert.ok(manifestAsset, 'Vite did not generate the Laravel manifest');
+    const manifest = JSON.parse(manifestAsset.source);
+    assert.ok(manifest['resources/js/Pages/School.jsx']?.file, 'The school page is missing from the manifest');
 });
 
-test('registration offers server plans without an editable price', () => {
-    const html = render(RegisterSchoolForm, { paymentReady: true, plans: [{ code: 'trial', name: '<script>Paket</script>', amount: 50000, duration_days: 30 }] });
-    assert.match(html, /&lt;script&gt;Paket&lt;\/script&gt;/);
-    assert.match(html, /value="trial"/);
-    assert.match(html, /\/ 30 hari/);
-    assert.doesNotMatch(html, /<script>|<button[^>]*disabled|name="amount"/);
+test('school registration accepts school identity without a package or payment controls', () => {
+    const html = render(RegisterSchoolForm, {});
+
+    assert.match(html, /name="nama_sekolah"/);
+    assert.match(html, /name="npsn"[^>]*inputMode="numeric"/);
+    assert.match(html, /name="alamat"/);
+    assert.match(html, /Daftarkan sekolah/);
+    assert.doesNotMatch(html, /plan_code|langganan|Midtrans|<button[^>]*disabled/);
 });
 
 test('teacher joining explains admin approval and uses the server code limit', () => {
     const html = render(JoinSchoolForm, {});
+
     assert.match(html, /Kode sekolah/);
-    assert.match(html, /setelah permintaan diterima/);
+    assert.match(html, /setelah admin menyetujui/);
     assert.match(html, /Ajukan bergabung/);
     assert.match(html, /maxLength="16"/);
 });
 
-test('pending teachers can cancel but pending founders must complete payment', () => {
-    const teacher = render(SchoolMembershipCard, { membership: { status: 'pending', sekolah: { nama_sekolah: 'Sekolah Uji', is_owner: false } } });
-    const founder = render(SchoolMembershipCard, { membership: { status: 'pending', sekolah: { nama_sekolah: '<script>Sekolah</script>', is_owner: true, is_admin: false } } });
+test('teacher profile requires a code, shows pending requests, and displays approved school identity', () => {
+    const empty = render(TeacherSchoolProfile, {});
+    const pending = render(TeacherSchoolProfile, { pendingSchool: 'SMK Contoh' });
+    const accepted = render(TeacherSchoolProfile, {
+        schools: [{ id: 1, nama_sekolah: '<script>SMK Contoh</script>', npsn: '01234567', alamat: 'Jl. Sekolah 1' }],
+    });
+
+    assert.match(empty, /Wajib diisi/);
+    assert.match(empty, /name="kode_sekolah"/);
+    assert.match(empty, /Daftarkan sekolah baru/);
+    assert.match(pending, /Menunggu persetujuan dari admin SMK Contoh/);
+    assert.match(pending, /Perbarui status/);
+    assert.doesNotMatch(pending, /name="kode_sekolah"/);
+    assert.match(accepted, /&lt;script&gt;SMK Contoh/);
+    assert.match(accepted, /01234567/);
+    assert.match(accepted, /Jl\. Sekolah 1/);
+    assert.doesNotMatch(accepted, /<script>|Wajib diisi|name="kode_sekolah"/);
+});
+
+test('pending teachers can cancel requests and active founders see admin tools', () => {
+    const school = { id: 1, nama_sekolah: 'SMK Contoh', npsn: '01234567', kode_sekolah: 'ABC123', status: 'aktif' };
+    const teacher = render(SchoolMembershipCard, { membership: { status: 'pending', sekolah: school } });
+    const founder = render(SchoolMembershipCard, { membership: { status: 'diterima', sekolah: { ...school, is_owner: true, is_admin: true } } });
+
     assert.match(teacher, /Batalkan permintaan/);
-    assert.match(teacher, /Tunggu admin sekolah/);
-    assert.match(founder, /Menunggu pembayaran/);
-    assert.match(founder, /&lt;script&gt;Sekolah/);
-    assert.doesNotMatch(founder, /Batalkan permintaan|Buka admin sekolah|<script>/);
-});
-
-test('checkout only permits HTTPS Snap URLs for the configured Midtrans environment', () => {
-    const sandboxUrl = 'https://app.sandbox.midtrans.com/snap/v4/redirection/example';
-    const liveUrl = 'https://app.midtrans.com/snap/v4/redirection/example';
-    assert.equal(checkoutDestination(sandboxUrl), sandboxUrl);
-    assert.equal(checkoutDestination(liveUrl, false), liveUrl);
-    for (const url of [null, 'javascript:alert(1)', 'http://app.sandbox.midtrans.com/snap/', 'https://app.sandbox.midtrans.com.example.org/snap/', 'https://name:secret@app.sandbox.midtrans.com/snap/', 'https://app.sandbox.midtrans.com:8443/snap/', 'https://app.sandbox.midtrans.com/merchant/login', liveUrl]) {
-        assert.equal(checkoutDestination(url), null);
-    }
-    assert.equal(checkoutDestination(sandboxUrl, false), null);
-});
-
-test('pending payments can open checkout securely and paid payments cannot be paid again', () => {
-    const payment = { id: 1, order_id: '<script>order</script>', status: 'pending', amount: 50000, checkout_url: 'https://app.sandbox.midtrans.com/snap/v4/redirection/example' };
-    const pending = render(PaymentHistory, { payments: [payment] });
-    const paid = render(PaymentHistory, { payments: [{ ...payment, status: 'paid' }] });
-    assert.match(pending, /Lanjutkan pembayaran/);
-    assert.match(pending, /target="_blank"/);
-    assert.match(pending, /rel="noopener noreferrer"/);
-    assert.match(pending, /&lt;script&gt;order/);
-    assert.doesNotMatch(pending, /<script>/);
-    assert.match(paid, /Pembayaran berhasil/);
-    assert.doesNotMatch(paid, /<a|<button/);
-});
-
-test('untrusted payment links are hidden and uncertain orders explain recovery', () => {
-    const html = render(PaymentHistory, { payments: [{ id: 1, order_id: 'order', status: 'creating', amount: 50000, checkout_url: 'javascript:alert(1)' }] });
-    assert.doesNotMatch(html, /<a|javascript:/);
-    assert.match(html, /Cek status/);
-    assert.match(html, /sebelum membayar ulang/);
+    assert.match(teacher, /Tunggu persetujuan admin sekolah/);
+    assert.doesNotMatch(teacher, /ABC123|Buka admin sekolah/);
+    assert.match(founder, /ABC123/);
+    assert.match(founder, /Buka admin sekolah/);
+    assert.match(founder, /Lihat identitas di profil/);
+    assert.doesNotMatch(founder, /Batalkan permintaan|langganan|pembayaran/);
 });
 
 test('students and teachers who can create classes receive no school warning', () => {
@@ -123,36 +118,35 @@ test('class creation uses backend eligibility and admin navigation uses school r
     const blocked = await renderSubjects({ user: teacher, canCreateClass: false });
     const allowed = await renderSubjects({ user: teacher, canCreateClass: true, isSchoolAdmin: true });
     assert.doesNotMatch(blocked, /\+ Buat kelas|href="\/school-admin.index"/);
-    assert.match(blocked, /wajib bergabung ke sekolah/);
+    assert.match(blocked, /Pembuatan kelas tersedia untuk akun guru yang aktif/);
+    assert.doesNotMatch(blocked, /wajib bergabung ke sekolah|Langganan sekolah belum aktif/);
     assert.match(allowed, /\+ Buat kelas/);
     assert.match(allowed, /href="\/school-admin.index"/);
 });
 
-test('rejected teachers get a rejoin notice rather than being mislabeled as piket', async () => {
+test('school membership does not add an enrollment warning when class creation is allowed', async () => {
     const html = await renderSubjects({
-        user: { name: 'Guru', role: 'guru', guru: { jenis_guru: 'guru_mapel' } }, canCreateClass: false,
-        school: { subscription_active: true }, schoolMembership: { status: 'ditolak' },
+        user: { name: 'Guru', role: 'guru', guru: { jenis_guru: 'guru_mapel' } }, canCreateClass: true,
+        school: { subscription_active: false }, schoolMembership: { status: 'ditolak' },
     });
-    assert.match(html, /Permintaan bergabung belum disetujui/);
-    assert.doesNotMatch(html, /Akun guru piket dapat memantau/);
+    assert.match(html, /\+ Buat kelas/);
+    assert.doesNotMatch(html, /Permintaan bergabung belum disetujui|wajib bergabung|Langganan sekolah belum aktif/);
 });
 
-test('monthly school plan displays calendar months and a separate per-school price', () => {
-    const html = render(RegisterSchoolForm, { paymentReady: true, plans: [
-        { code: 'monthly', name: 'Bulanan', amount: 75000, duration_months: 1, duration_days: null },
-    ] });
+test('standalone class creation does not require a school or include a stale school ID', () => {
+    const html = render(CreateClassForm, {});
+    const payload = classCreationPayload({ nama_kelas_mapel: 'Matematika', deskripsi: '', sekolah_id: 5 });
 
-    assert.match(html, /75\.000/);
-    assert.match(html, /1 bulan kalender per sekolah/);
-    assert.match(html, /Setiap sekolah memiliki tagihan sendiri/);
-    assert.doesNotMatch(html, /30 hari|\/ hari|name="amount"/);
+    assert.deepEqual(payload, { nama_kelas_mapel: 'Matematika', deskripsi: '' });
+    assert.match(html, /Buat kelas/);
+    assert.doesNotMatch(html, /Pilih sekolah|Sekolah tujuan:|<button[^>]*disabled/);
 });
 
 test('teachers already in a school can register another school without bypassing the member-school limit', () => {
     const html = render(SchoolOnboardingForms, { hasMembership: true, canRegister: true, canJoin: false });
 
     assert.match(html, /Daftarkan sekolah lain/);
-    assert.match(html, /pembayaran langganan terpisah/);
+    assert.doesNotMatch(html, /langganan|pembayaran/);
     assert.doesNotMatch(html, /Gabung sebagai guru anggota/);
 });
 
@@ -170,8 +164,8 @@ test('school selector retains the selected school and distinguishes a pending fo
     ] });
 
     assert.match(html, /value="2" selected=""/);
-    assert.match(html, /Sekolah Lama — Admin sekolah/);
-    assert.match(html, /&lt;script&gt;Sekolah Baru&lt;\/script&gt; — Pendaftar sekolah \(menunggu\)/);
+    assert.match(html, /Sekolah Lama · Admin sekolah/);
+    assert.match(html, /&lt;script&gt;Sekolah Baru&lt;\/script&gt; · Pendaftar sekolah \(menunggu\)/);
     assert.doesNotMatch(html, /<script>/);
     assert.match(html, /<button[^>]*disabled=""/);
 });
@@ -213,8 +207,8 @@ test('implicit school admin access is permanent, escaped, and has no revoke cont
 
     assert.match(html, /&lt;script&gt;Pendiri/);
     assert.match(html, /Admin sekolah · Akses tetap/);
-    assert.match(html, /akses penuh/);
-    assert.match(html, /tidak dapat dicabut/);
+    assert.match(html, /dapat memantau kelas/);
+    assert.match(html, /dikelola melalui keanggotaan sekolah/);
     assert.doesNotMatch(html, /<script>|<button|<select|<form/);
     assert.equal(render(SchoolAdminAccess, { admin: null }), '');
 });
@@ -231,12 +225,12 @@ test('implicit admin is not duplicated in the whitelist and neither founder nor 
     });
 });
 
-test('profile role uses the selected school admin and teaching role before the global fallback', () => {
+test('profile reflects the global teacher role and school admin status', () => {
     const user = { role: 'guru', guru: { jenis_guru: 'guru_piket' } };
 
     assert.equal(profileRoleLabel({ user, isSchoolAdmin: true, schoolTeacherType: 'guru_piket' }), 'Admin sekolah');
-    assert.equal(profileRoleLabel({ user, schoolTeacherType: 'guru_mapel' }), 'Guru mata pelajaran');
-    assert.equal(profileRoleLabel({ user: { role: 'guru', guru: { jenis_guru: 'guru_mapel' } }, schoolTeacherType: 'guru_piket' }), 'Guru piket');
-    assert.equal(profileRoleLabel({ user }), 'Guru piket');
+    assert.equal(profileRoleLabel({ user, schoolTeacherType: 'guru_mapel' }), 'Guru');
+    assert.equal(profileRoleLabel({ user: { role: 'guru', guru: { jenis_guru: 'guru_mapel' } }, schoolTeacherType: 'guru_piket' }), 'Guru');
+    assert.equal(profileRoleLabel({ user }), 'Guru');
     assert.equal(profileRoleLabel({ user: { role: 'siswa' } }), 'Siswa');
 });

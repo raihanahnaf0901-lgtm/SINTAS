@@ -40,14 +40,15 @@ class HandleInertiaRequests extends Middleware
             ...parent::share($request),
             'auth' => [
                 'user' => $user,
-                'school' => $school ? [...$school->only(['id', 'nama_sekolah', 'status', 'subscription_ends_at']),
+                'school' => $school ? [...$school->only(['id', 'nama_sekolah', 'status']),
                     'kode_sekolah' => $membership->status === 'diterima' || $school->admin_guru_id === $user->guru->id ? $school->kode_sekolah : null,
-                    'subscription_active' => $school->hasActiveSubscription(), 'is_admin' => $isAdmin,
+                    'is_admin' => $isAdmin,
                     'is_owner' => $school->admin_guru_id === $user->guru->id] : null,
                 'schoolMembership' => $membership ? [
                     'status' => $membership->status, 'sekolah' => $school->only(['id', 'nama_sekolah']),
                 ] : null,
-                'canCreateClass' => $membership?->status === 'diterima' && ($user?->can('create', [KelasMapel::class, $school]) ?? false),
+                'canCreateClass' => $user?->can('create', KelasMapel::class) ?? false,
+                'canManageSchoolReferences' => $user?->can('manageSchoolReferences', KelasMapel::class) ?? false,
                 'schoolTeacherType' => $membership?->jenis_guru ?? $user?->guru?->jenis_guru,
                 'isSchoolAdmin' => $isAdmin,
             ],

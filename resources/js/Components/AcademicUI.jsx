@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 export async function api(method, path, payload) {
     const response = await window.axios.request({ method, url: path, data: payload, headers: { Accept: 'application/json' } });
-    return response.data;
+    return response.status === 204 ? {} : response.data;
 }
 
 function errorData(error) {

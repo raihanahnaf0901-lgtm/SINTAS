@@ -1,21 +1,52 @@
+import { Button, Notice } from '@/Components/AcademicUI';
 import Icon from '@/Components/Icon';
 import Modal from '@/Components/Modal';
 import StudentLayout from '@/Layouts/StudentLayout';
 import { DialogTitle } from '@headlessui/react';
-import { Head, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import AcademicProfileForm from './Partials/AcademicProfileForm';
 import DeleteUserForm from './Partials/DeleteUserForm';
 import UpdatePasswordForm from './Partials/UpdatePasswordForm';
 import UpdateProfileInformationForm from './Partials/UpdateProfileInformationForm';
+import { JoinSchoolForm, SchoolIdentity } from '@/Components/SchoolUI';
 
 export function profileRoleLabel(auth) {
     if (auth.user?.role !== 'guru') return 'Siswa';
     if (auth.isSchoolAdmin) return 'Admin sekolah';
-    return (auth.schoolTeacherType ?? auth.user.guru?.jenis_guru) === 'guru_piket' ? 'Guru piket' : 'Guru mata pelajaran';
+    return 'Guru';
 }
 
-export default function Edit({ siswa, status }) {
+export function TeacherSchoolProfile({ schools = [], pendingSchool }) {
+    const [refreshing, setRefreshing] = useState(false);
+    const needsSchool = !schools.length && !pendingSchool;
+
+    function refresh() {
+        router.reload({
+            only: ['schools', 'pendingSchool', 'auth'],
+            onStart: () => setRefreshing(true),
+            onFinish: () => setRefreshing(false),
+        });
+    }
+
+    return <section id="sekolah-mengajar" className="surface scroll-mt-24 space-y-5 p-6 sm:p-8">
+        <div>
+            <h2 className="text-base font-extrabold text-slate-900">Sekolah tempat mengajar</h2>
+            {needsSchool && <p className="mt-2 text-sm leading-6 text-slate-600">Wajib diisi. Masukkan kode sekolah dari admin untuk melengkapi identitas mengajar Anda.</p>}
+        </div>
+        {schools.map((school) => <div key={school.id} className="rounded-xl border border-slate-200 p-4"><SchoolIdentity school={school} /></div>)}
+        {pendingSchool && <Notice tone="success" message={'Menunggu persetujuan dari admin ' + pendingSchool + '.'} />}
+        {needsSchool && <JoinSchoolForm embedded onUpdated={refresh} />}
+        <div className="flex flex-wrap items-center gap-3">
+            {pendingSchool && <Button variant="secondary" onClick={refresh} disabled={refreshing}>{refreshing ? 'Memeriksa...' : 'Perbarui status'}</Button>}
+            <Link href={route('master-data.index')} className="text-sm font-semibold text-teal-700 underline underline-offset-4">
+                {needsSchool ? 'Daftarkan sekolah baru' : 'Kelola data sekolah'}
+            </Link>
+        </div>
+    </section>;
+}
+
+export default function Edit({ siswa, status, schools, pendingSchool }) {
     const auth = usePage().props.auth;
     const user = auth.user;
     const student = siswa ?? user.siswa;
@@ -32,15 +63,15 @@ export default function Edit({ siswa, status }) {
                 <div className="mb-7"><p className="eyebrow mb-2">Ruang personalmu</p><h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Profil saya</h1><p className="mt-2 text-sm text-slate-500">Kelola identitas, informasi akun, dan keamananmu.</p></div>
                 <div className="grid items-start gap-6 xl:grid-cols-[280px_minmax(0,1fr)]">
                     <aside className="space-y-5">
-                        <section className="hero-pattern rounded-3xl bg-[#142E36] p-8 text-center text-white">
-                            <div className="mx-auto flex h-24 w-24 items-center justify-center rounded-3xl border border-teal-200/20 bg-teal-200/10 text-2xl font-extrabold text-teal-200">{initials}</div>
+                        <section className="hero-pattern rounded-3xl p-8 text-center">
+                            <div className="hero-accent mx-auto flex h-24 w-24 items-center justify-center rounded-3xl border border-gold/55 bg-teal-950/35 text-2xl font-extrabold">{initials}</div>
                             <h2 className="mt-5 break-words text-xl font-bold">{user.name}</h2>
-                            <span className="mt-3 inline-flex rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-teal-200">{roleLabel}</span>
-                            <p className="mt-6 break-all border-t border-white/10 pt-5 text-xs leading-6 text-slate-300">{user.email}</p>
-                            <p className="mt-2 text-xs text-teal-200">{user.email_verified_at ? 'Email terverifikasi' : 'Email belum terverifikasi'}</p>
+                            <span className="mt-3 inline-flex rounded-full bg-teal-950/35 px-3 py-1 text-xs font-semibold">{roleLabel}</span>
+                            <p className="mt-6 break-all border-t border-white/10 pt-5 text-xs leading-6 text-bone">{user.email}</p>
+                            <p className="mt-2 text-xs">{user.email_verified_at ? 'Email terverifikasi' : 'Email belum terverifikasi'}</p>
                         </section>
                         {(student || teacher) && <section className="surface p-5">
-                            <h2 className="text-sm font-extrabold text-slate-800">Data sekolah</h2>
+                            <h2 className="text-sm font-extrabold text-slate-800">{teacher ? 'Data guru' : 'Data sekolah'}</h2>
                             <dl className="mt-4 space-y-3 text-sm">
                                 {teacher ? <>
                                     <div><dt className="text-xs text-slate-500">NIP</dt><dd className="mt-1 break-all font-semibold">{teacher.nip || 'Belum diisi'}</dd></div>
@@ -50,10 +81,11 @@ export default function Edit({ siswa, status }) {
                                     <div><dt className="text-xs text-slate-500">Kelas siswa</dt><dd className="mt-1 break-words font-semibold">{student.kelas_siswa || 'Belum diisi'}</dd></div>
                                 </>}
                             </dl>
-                            {teacher && <p className="mt-4 text-xs leading-5 text-slate-500">Hubungi pengelola sekolah untuk memperbarui NIP, gelar, atau jenis guru.</p>}
+                            {teacher && <p className="mt-4 text-xs leading-5 text-slate-500">Hubungi pengelola sekolah untuk memperbarui NIP atau gelar.</p>}
                         </section>}
                     </aside>
                     <div className="min-w-0 space-y-5">
+                        {teacher && <TeacherSchoolProfile schools={schools} pendingSchool={pendingSchool} />}
                         <UpdateProfileInformationForm status={status} className="surface p-6 sm:p-8" />
                         {user.role === 'siswa' && <section className="surface p-6 sm:p-8"><AcademicProfileForm siswa={student} /></section>}
                         <UpdatePasswordForm className="surface p-6 sm:p-8" />

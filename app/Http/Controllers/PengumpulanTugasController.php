@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\KelasMapel;
 use App\Models\PengumpulanTugas;
+use App\Models\Penilaian;
 use App\Models\Tugas;
 use App\Services\AcademicAccess;
 use Illuminate\Http\JsonResponse;
@@ -16,16 +17,42 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class PengumpulanTugasController extends Controller
 {
+    public function pendingGrades(KelasMapel $kelasMapel): JsonResponse
+    {
+        Gate::authorize('manageAcademic', $kelasMapel);
+
+        $submissions = PengumpulanTugas::query()
+            ->whereIn('tugas_id', $kelasMapel->tugas()->select('id'))
+            ->whereIn('siswa_id', $kelasMapel->anggota()->where('status', 'diterima')->select('siswa_id'))
+            ->whereIn('status', ['dikumpulkan', 'terlambat'])
+            ->whereNotNull('submitted_at')
+            ->whereNotExists(Penilaian::query()->selectRaw('1')
+                ->whereColumn('penilaian.tugas_id', 'pengumpulan_tugas.tugas_id')
+                ->whereColumn('penilaian.siswa_id', 'pengumpulan_tugas.siswa_id'))
+            ->with(['siswa:id,nama_lengkap,nis', 'tugas:id,judul'])
+            ->latest('submitted_at')->orderByDesc('id')->paginate(20);
+
+        return response()->json(['data' => $submissions]);
+    }
+
     public function index(Request $request, KelasMapel $kelasMapel, Tugas $tugas): JsonResponse
     {
         abort_unless($tugas->kelas_mapel_id === $kelasMapel->id, 404);
-        Gate::authorize('view', $kelasMapel);
+        Gate::authorize('viewTaskSubmissions', [$kelasMapel, $tugas]);
         $query = $tugas->pengumpulan()->with('siswa:id,nama_lengkap,nis');
         if ($request->user()->role === 'siswa') {
             $query->where('siswa_id', $request->user()->siswa->id);
         }
 
         $submissions = $query->orderByDesc('submitted_at')->paginate(50);
+        if (! $request->user()->can('viewRekap', $kelasMapel)) {
+            $submissions->getCollection()->each(function (PengumpulanTugas $submission): void {
+                $submission->makeHidden(['catatan_siswa', 'has_file']);
+            });
+
+            return response()->json(['data' => $submissions]);
+        }
+
         $grades = $tugas->penilaian()->whereIn('siswa_id', $submissions->getCollection()->pluck('siswa_id'))
             ->with('penilai:id,nama_lengkap')->get()->keyBy('siswa_id');
         $submissions->getCollection()->each(function (PengumpulanTugas $submission) use ($grades): void {
@@ -62,6 +89,7 @@ class PengumpulanTugasController extends Controller
         $oldPath = null;
         try {
             $submission = $access->write($kelasMapel, function () use ($request, $tugas, $data, &$newPath, &$oldPath): PengumpulanTugas {
+                $tugas = Tugas::query()->findOrFail($tugas->id);
                 $siswa = $request->user()->siswa;
                 if ($tugas->penilaian()->where('siswa_id', $siswa->id)->exists()) {
                     throw ValidationException::withMessages(['file' => 'Tugas sudah dinilai dan tidak dapat dikumpulkan ulang.']);
@@ -95,9 +123,14 @@ class PengumpulanTugasController extends Controller
 
     public function download(Request $request, PengumpulanTugas $pengumpulan): StreamedResponse
     {
-        Gate::authorize('view', $pengumpulan->tugas->kelasMapel);
+        $tugas = $pengumpulan->tugas;
+        abort_if($tugas === null, 404);
+        $kelas = $tugas->kelasMapel;
+        Gate::authorize('viewTaskSubmissions', [$kelas, $tugas]);
         if ($request->user()->role === 'siswa') {
             abort_unless($request->user()->siswa->id === $pengumpulan->siswa_id, 403);
+        } else {
+            Gate::authorize('update', $kelas);
         }
         abort_unless($pengumpulan->file_path && Storage::disk('local')->exists($pengumpulan->file_path), 404);
 

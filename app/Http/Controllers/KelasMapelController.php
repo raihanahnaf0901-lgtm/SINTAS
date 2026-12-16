@@ -7,6 +7,7 @@ use App\Http\Requests\UpdateKelasMapelRequest;
 use App\Models\Guru;
 use App\Models\KelasMapel;
 use App\Models\Mapel;
+use App\Services\AcademicAccess;
 use App\Services\SchoolContext;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -17,17 +18,21 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
 class KelasMapelController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
         Gate::authorize('viewAny', KelasMapel::class);
-        $rooms = KelasMapel::query()->accessibleTo($request->user())
+        $user = $request->user();
+        $rooms = KelasMapel::query()->accessibleTo($user)
+            ->when($request->query('section') === 'nilai' && $user->role === 'guru',
+                fn (Builder $query) => $query->where('guru_pembuat_id', $user->guru->id))
             ->with(['mapel', 'pembuat:id,nama_lengkap,gelar'])
             ->withCount(['anggota' => fn (Builder $q) => $q->where('status', 'diterima')])
             ->orderByDesc('id')->paginate(20);
-        $pending = $request->user()->siswa?->anggotaKelas()
+        $pending = $user->siswa?->anggotaKelas()
             ->whereIn('status', ['pending', 'ditolak'])->with('kelasMapel.mapel')->latest()->get() ?? [];
 
         return response()->json(['data' => $rooms, 'permintaan' => $pending]);
@@ -39,11 +44,8 @@ class KelasMapelController extends Controller
             $guru = Guru::query()->lockForUpdate()->findOrFail($request->user()->guru->id);
             $request->user()->setRelation('guru', $guru);
             $school = app(SchoolContext::class)->school($request);
-            if ($school === null) {
-                throw ValidationException::withMessages(['sekolah' => 'Bergabung dan tunggu persetujuan sekolah sebelum membuat kelas.']);
-            }
-            if (! $school->hasActiveSubscription()) {
-                throw ValidationException::withMessages(['sekolah' => 'Langganan sekolah harus aktif sebelum membuat kelas baru.']);
+            if ($request->filled('sekolah_id') && $school === null) {
+                throw ValidationException::withMessages(['sekolah' => 'Sekolah yang dipilih harus aktif dan keanggotaan Anda harus sudah diterima.']);
             }
             Gate::authorize('create', [KelasMapel::class, $school]);
             $data = $request->validated();
@@ -53,7 +55,7 @@ class KelasMapelController extends Controller
 
             return KelasMapel::query()->create([
                 ...$data,
-                'sekolah_id' => $school->id,
+                'sekolah_id' => $school?->id,
                 'mapel_id' => $mapelId,
                 'guru_pembuat_id' => $guru->id,
             ]);
@@ -79,6 +81,9 @@ class KelasMapelController extends Controller
             $kelas = KelasMapel::query()->lockForUpdate()->findOrFail($kelasMapel->id);
             Gate::authorize('update', $kelas);
             $data = $request->safe()->except('regenerate_invite');
+            if (($data['status'] ?? null) === 'arsip' && $kelas->status !== 'arsip') {
+                Gate::authorize('delete', $kelas);
+            }
             if ($request->boolean('regenerate_invite')) {
                 $data['invite_token'] = Str::random(48);
             }
@@ -86,6 +91,13 @@ class KelasMapelController extends Controller
         });
 
         return response()->json(['data' => $this->ownerData($kelasMapel->refresh())]);
+    }
+
+    public function destroy(KelasMapel $kelasMapel, AcademicAccess $access): HttpResponse
+    {
+        $access->write($kelasMapel, fn (KelasMapel $kelas) => $kelas->update(['status' => 'arsip']), 'delete');
+
+        return response()->noContent();
     }
 
     private function ownerData(KelasMapel $kelas): array

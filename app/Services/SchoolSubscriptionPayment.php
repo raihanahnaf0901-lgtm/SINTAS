@@ -7,103 +7,12 @@ use App\Models\KeanggotaanSekolah;
 use App\Models\KelasMapel;
 use App\Models\PembayaranSekolah;
 use App\Models\Sekolah;
-use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
 
 class SchoolSubscriptionPayment
 {
     public function __construct(private MidtransPayment $gateway) {}
-
-    /** @return array{name: string, amount: int, duration_days: int|null, duration_months: int|null} */
-    public function plan(string $planCode): array
-    {
-        $plan = config('school-subscriptions.plans', [])[$planCode] ?? null;
-        $days = is_array($plan) ? ($plan['duration_days'] ?? null) : null;
-        $months = is_array($plan) ? ($plan['duration_months'] ?? null) : null;
-        $validDays = is_int($days) && $days > 0 && $months === null;
-        $validMonths = is_int($months) && $months > 0 && $days === null;
-
-        if (! is_array($plan) || ! is_string($plan['name'] ?? null) || trim($plan['name']) === ''
-            || ! is_int($plan['amount'] ?? null) || $plan['amount'] < 1
-            || (! $validDays && ! $validMonths)) {
-            throw ValidationException::withMessages(['plan_code' => 'Paket langganan belum tersedia atau tidak valid.']);
-        }
-
-        return [
-            'name' => $plan['name'], 'amount' => $plan['amount'],
-            'duration_days' => $days, 'duration_months' => $months,
-        ];
-    }
-
-    public function createCheckout(Sekolah $sekolah, string $planCode): PembayaranSekolah
-    {
-        $plan = $this->plan($planCode);
-        $this->gateway->ensureConfigured();
-        $isNew = false;
-
-        $payment = DB::transaction(function () use ($sekolah, $planCode, $plan, &$isNew): PembayaranSekolah {
-            Guru::query()->lockForUpdate()->findOrFail($sekolah->admin_guru_id);
-            $school = Sekolah::query()->lockForUpdate()->findOrFail($sekolah->id);
-            if ($school->status === 'nonaktif') {
-                throw ValidationException::withMessages(['payment' => 'Sekolah dinonaktifkan. Hubungi pengelola SINTAS.']);
-            }
-
-            $pending = PembayaranSekolah::query()->where('sekolah_id', $school->id)
-                ->whereIn('status', ['creating', 'pending'])->lockForUpdate()->first();
-
-            if ($pending !== null) {
-                if ($pending->plan_code !== $planCode) {
-                    throw ValidationException::withMessages(['payment' => 'Selesaikan transaksi yang sudah ada sebelum memilih paket lain.']);
-                }
-                if (! $this->gateway->validCheckoutUrl($pending->checkout_url)) {
-                    throw ValidationException::withMessages(['payment' => 'Transaksi sebelumnya sedang dikonfirmasi. Sinkronisasi status pembayaran terlebih dahulu; jangan membayar ulang.']);
-                }
-
-                return $pending;
-            }
-
-            $isNew = true;
-
-            return PembayaranSekolah::query()->create([
-                'sekolah_id' => $school->id, 'order_id' => 'SINTAS-'.Str::ulid(),
-                'plan_code' => $planCode, 'plan_name' => $plan['name'],
-                'amount' => $plan['amount'], 'duration_days' => $plan['duration_days'],
-                'duration_months' => $plan['duration_months'], 'status' => 'creating',
-            ]);
-        });
-
-        if (! $isNew) {
-            return $payment;
-        }
-
-        $owner = Guru::query()->with('user')->findOrFail($sekolah->admin_guru_id);
-
-        try {
-            $response = $this->gateway->createTransaction($payment, $owner->user->email, $owner->nama_lengkap);
-        } catch (ConnectionException) {
-            throw ValidationException::withMessages(['payment' => 'Koneksi pembayaran terputus. Transaksi disimpan; sinkronisasi status sebelum mencoba kembali.']);
-        }
-
-        if (! $response->successful()) {
-            if (in_array($response->status(), [400, 401, 403, 422], true)) {
-                PembayaranSekolah::query()->whereKey($payment->id)->where('status', 'creating')->update(['status' => 'failed']);
-            }
-            throw ValidationException::withMessages(['payment' => 'Halaman pembayaran belum berhasil dibuat. Periksa status transaksi atau hubungi pengelola SINTAS.']);
-        }
-
-        $url = $response->json('redirect_url');
-        if (! $this->gateway->validCheckoutUrl($url)) {
-            throw ValidationException::withMessages(['payment' => 'Tautan pembayaran tidak valid. Transaksi perlu diperiksa oleh pengelola SINTAS.']);
-        }
-
-        PembayaranSekolah::query()->whereKey($payment->id)->where('status', 'creating')
-            ->update(['status' => 'pending', 'checkout_url' => $url]);
-
-        return $payment->refresh();
-    }
 
     public function synchronize(PembayaranSekolah $payment): PembayaranSekolah
     {
@@ -177,18 +86,21 @@ class SchoolSubscriptionPayment
                 return;
             }
 
-            $membership = KeanggotaanSekolah::query()->where('guru_id', $owner->id)
-                ->where('sekolah_id', $school->id)->lockForUpdate()->firstOrFail();
-            $membership->update(['status' => 'diterima', 'reviewed_at' => now(), 'reviewed_by' => $owner->id]);
-            KelasMapel::query()->where('guru_pembuat_id', $owner->id)->whereNull('sekolah_id')
-                ->update(['sekolah_id' => $school->id]);
+            if ($school->status === 'pending' && $owner->user !== null) {
+                $membership = KeanggotaanSekolah::query()->where('guru_id', $owner->id)
+                    ->where('sekolah_id', $school->id)->lockForUpdate()->firstOrFail();
+                $membership->update(['status' => 'diterima', 'reviewed_at' => now(), 'reviewed_by' => $owner->id]);
+                KelasMapel::query()->where('guru_pembuat_id', $owner->id)->whereNull('sekolah_id')
+                    ->update(['sekolah_id' => $school->id]);
+                $owner->user->assignRole(Role::findOrCreate('admin_sekolah', 'web'));
+                $school->status = 'aktif';
+            }
 
             $start = $school->subscription_ends_at?->isFuture() ? $school->subscription_ends_at->copy() : now();
             $end = $lockedPayment->duration_months !== null
                 ? $start->addMonthsNoOverflow($lockedPayment->duration_months)
                 : $start->addDays($lockedPayment->duration_days);
-            $school->update(['status' => 'aktif', 'subscription_ends_at' => $end]);
-            $owner->user->assignRole(Role::findOrCreate('admin_sekolah', 'web'));
+            $school->update(['subscription_ends_at' => $end]);
             $lockedPayment->update(['activated_at' => now()]);
         });
     }

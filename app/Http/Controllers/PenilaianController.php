@@ -15,14 +15,21 @@ class PenilaianController extends Controller
 {
     public function index(Request $request, KelasMapel $kelasMapel): JsonResponse
     {
-        Gate::authorize('view', $kelasMapel);
+        Gate::authorize('viewRekap', $kelasMapel);
         $query = Penilaian::query()->where(fn ($q) => $q
             ->whereHas('tugas', fn ($t) => $t->where('kelas_mapel_id', $kelasMapel->id))
             ->orWhereHas('ujian', fn ($u) => $u->where('kelas_mapel_id', $kelasMapel->id)));
         if ($request->user()->role === 'siswa') {
             $query->where('siswa_id', $request->user()->siswa->id);
         }
-        $query->with(['siswa:id,nama_lengkap', 'tugas:id,judul', 'ujian:id,judul']);
+        $query->with([
+            'siswa' => fn ($student) => $student->select('id', 'nama_lengkap')->withExists([
+                'anggotaKelas as diterima_di_kelas' => fn ($member) => $member->where('kelas_mapel_id', $kelasMapel->id)
+                    ->where('status', 'diterima'),
+            ]),
+            'tugas:id,judul,deleted_at',
+            'ujian:id,judul',
+        ]);
 
         return response()->json(['data' => $query->latest('dinilai_at')->paginate(50)]);
     }

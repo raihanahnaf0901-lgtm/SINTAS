@@ -9,6 +9,8 @@ use App\Models\Siswa;
 use App\Models\Tugas;
 use App\Models\Ujian;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class SubmissionGradingTest extends TestCase
@@ -114,5 +116,77 @@ class SubmissionGradingTest extends TestCase
         $task = Tugas::factory()->create();
 
         $this->actingAs($kelas->pembuat->user)->getJson('/api/v1/kelas-mapel/'.$kelas->id.'/tugas/'.$task->id.'/pengumpulan')->assertNotFound();
+    }
+
+    public function test_teacher_can_grade_sent_submissions_from_the_class_pending_list(): void
+    {
+        $this->freezeTime();
+        Storage::fake('local');
+        $kelas = KelasMapel::factory()->create();
+        $student = $this->member($kelas);
+        $secondStudent = $this->member($kelas);
+        $withdrawnStudent = $this->member($kelas);
+        $task = Tugas::factory()->create(['kelas_mapel_id' => $kelas->id, 'deadline' => now()->addDay()]);
+        $lateTask = Tugas::factory()->create(['kelas_mapel_id' => $kelas->id, 'deadline' => now()->subDay()]);
+        $archivedTask = Tugas::factory()->create(['kelas_mapel_id' => $kelas->id]);
+        $otherClass = KelasMapel::factory()->create(['guru_pembuat_id' => $kelas->guru_pembuat_id]);
+        $otherClassTask = Tugas::factory()->create(['kelas_mapel_id' => $otherClass->id]);
+        $otherClass->anggota()->create(['siswa_id' => $student->id, 'status' => 'diterima', 'join_method' => 'kode', 'requested_at' => now()]);
+
+        $base = '/api/v1/kelas-mapel/'.$kelas->id;
+        $url = $base.'/pengumpulan/belum-dinilai';
+        $submissionId = $this->actingAs($student->user)->post($base.'/tugas/'.$task->id.'/pengumpulan', [
+            'file' => UploadedFile::fake()->create('jawaban.pdf', 10, 'application/pdf'),
+            'catatan_siswa' => 'Jawaban lengkap',
+        ], ['Accept' => 'application/json'])->assertCreated()->json('data.id');
+        $lateSubmissionId = $this->actingAs($secondStudent->user)->postJson($base.'/tugas/'.$lateTask->id.'/pengumpulan', [
+            'catatan_siswa' => 'Jawaban terlambat',
+        ])->assertCreated()->json('data.id');
+
+        foreach ([[$secondStudent, $task], [$student, $lateTask]] as [$gradedStudent, $gradedTask]) {
+            $gradedTask->pengumpulan()->create(['siswa_id' => $gradedStudent->id, 'status' => 'dikumpulkan', 'submitted_at' => now()]);
+            Penilaian::query()->create(['siswa_id' => $gradedStudent->id, 'tugas_id' => $gradedTask->id, 'nilai' => 80,
+                'dinilai_oleh' => $kelas->guru_pembuat_id, 'dinilai_at' => now()]);
+        }
+        $archivedTask->pengumpulan()->create(['siswa_id' => $student->id, 'status' => 'dikumpulkan', 'submitted_at' => now()]);
+        $archivedTask->delete();
+        $otherClassTask->pengumpulan()->create(['siswa_id' => $student->id, 'status' => 'dikumpulkan', 'submitted_at' => now()]);
+        $task->pengumpulan()->create(['siswa_id' => $withdrawnStudent->id, 'status' => 'dikumpulkan', 'submitted_at' => now()]);
+        $kelas->anggota()->where('siswa_id', $withdrawnStudent->id)->update(['status' => 'ditolak']);
+        $task->pengumpulan()->create(['siswa_id' => $this->member($kelas)->id, 'status' => 'belum', 'submitted_at' => now()]);
+        $task->pengumpulan()->create(['siswa_id' => $this->member($kelas)->id, 'status' => 'dikumpulkan', 'submitted_at' => null]);
+
+        $response = $this->actingAs($kelas->pembuat->user)->getJson($url)->assertOk()->assertJsonCount(2, 'data.data')
+            ->assertJsonPath('data.total', 2);
+        $records = collect($response->json('data.data'))->keyBy('id');
+        $submission = $records->get($submissionId);
+        $this->assertSame($task->id, $submission['tugas_id']);
+        $this->assertSame($task->judul, $submission['tugas']['judul']);
+        $this->assertSame($student->id, $submission['siswa']['id']);
+        $this->assertSame($student->id, $submission['siswa_id']);
+        $this->assertSame('Jawaban lengkap', $submission['catatan_siswa']);
+        $this->assertTrue($submission['has_file']);
+        $this->assertArrayNotHasKey('file_path', $submission);
+        $this->assertSame('terlambat', $records->get($lateSubmissionId)['status']);
+
+        $this->putJson($base.'/penilaian', ['siswa_id' => $student->id, 'tugas_id' => $task->id, 'nilai' => 0])
+            ->assertOk()->assertJsonPath('data.nilai', '0.00');
+        $this->getJson($url)->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.id', $lateSubmissionId);
+    }
+
+    public function test_only_the_teacher_who_owns_an_active_class_can_open_its_pending_submission_list(): void
+    {
+        $kelas = KelasMapel::factory()->create();
+        $piket = Guru::factory()->create();
+        $student = $this->member($kelas);
+        $kelas->whitelist()->create(['guru_id' => $piket->id, 'ditambahkan_oleh' => $kelas->guru_pembuat_id, 'status' => 'aktif']);
+        $url = '/api/v1/kelas-mapel/'.$kelas->id.'/pengumpulan/belum-dinilai';
+
+        $this->getJson($url)->assertUnauthorized();
+        $this->actingAs($student->user)->getJson($url)->assertForbidden();
+        $this->actingAs($piket->user)->getJson($url)->assertForbidden();
+        $this->actingAs(Guru::factory()->create()->user)->getJson($url)->assertForbidden();
+        $kelas->update(['status' => 'arsip']);
+        $this->actingAs($kelas->pembuat->user)->getJson($url)->assertForbidden();
     }
 }

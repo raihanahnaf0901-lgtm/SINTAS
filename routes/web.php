@@ -21,7 +21,7 @@ Route::middleware(['auth', EnsureActiveAccount::class])->group(function (): void
     Route::get('/mata-pelajaran', [SubjectController::class, 'index'])->name('subjects.index');
     Route::get('/mata-pelajaran/{subject}', [SubjectController::class, 'show'])->name('subjects.show');
     Route::get('/mata-pelajaran/{subject}/{section}', [SubjectController::class, 'show'])
-        ->whereIn('section', ['tugas', 'jadwal', 'ujian', 'anggota', 'nilai', 'rekap', 'pengaturan'])->name('subjects.section');
+        ->whereIn('section', ['tugas', 'jadwal', 'ujian', 'anggota', 'nilai', 'rekap', 'pengaturan', 'materi', 'pengumuman'])->name('subjects.section');
     Route::get('/aktivitas/{section}', [LearningPageController::class, 'overview'])
         ->whereIn('section', ['jadwal', 'tugas', 'ujian', 'nilai'])->name('learning.overview');
     Route::get('/notifikasi', [LearningPageController::class, 'notifications'])->name('notifications.index');

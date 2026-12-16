@@ -1,7 +1,8 @@
 import { Button, EmptyState, Field, LoadingState, Notice, Pager, formatDate, useApiData, useApiForm } from '@/Components/AcademicUI';
+import Icon from '@/Components/Icon';
 import { useState } from 'react';
 
-function RecordChoice({ label, path, selected, onChange, error, members = false }) {
+export function RecordChoice({ label, path, selected, onChange, error, members = false }) {
     const [page, setPage] = useState(1);
     const result = useApiData(`${path}?page=${page}`);
     const records = (result.data?.data?.data ?? []).filter((record) => !members || record.status === 'diterima');
@@ -32,6 +33,11 @@ export function GradeSummary({ grade, componentLabel = 'tugas' }) {
             <p className="text-xs leading-5 text-teal-700">Nilai ini masuk komponen {componentLabel} pada rekap kelas jika guru menggunakan metode rata-rata.</p>
         </> : <p className="text-sm text-teal-800">Menunggu penilaian guru.</p>}
     </section>;
+}
+
+export function SubmittedFileLink({ submission }) {
+    if (!submission?.has_file) return null;
+    return <a href={`/api/v1/pengumpulan/${submission.id}/file`} className="inline-flex self-start items-center gap-2 text-sm font-semibold text-slate-600 hover:underline" download><Icon name="clipboard" className="h-4 w-4" />Periksa berkas tugas</a>;
 }
 
 export function gradePayload({ kind, student, activity, data }) {
@@ -70,26 +76,80 @@ export function GradeEditor({ base, grade, target, onCancel, onSaved }) {
     </form>;
 }
 
+export function PendingSubmissionCard({ base, submission, editing, editorOpen, onEdit, onCancel, onSaved }) {
+    const student = { id: submission.siswa_id, label: submission.siswa.nama_lengkap };
+    const activity = { id: submission.tugas_id, label: submission.tugas.judul };
+    const late = submission.status === 'terlambat';
+
+    return <article className="surface flex flex-col gap-4 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+                <h4 className="break-words font-bold text-slate-900">{activity.label}</h4>
+                <p className="mt-1 break-words text-sm text-slate-600">{student.label}{submission.siswa.nis && ` · NIS ${submission.siswa.nis}`}</p>
+            </div>
+            <span className={`rounded-full px-3 py-1 text-xs font-semibold ${late ? 'bg-amber-50 text-amber-800' : 'bg-teal-50 text-teal-700'}`}>{late ? 'Dikumpulkan terlambat' : 'Dikumpulkan'}</span>
+        </div>
+        <p className="text-xs text-slate-500">Dikirim {formatDate(submission.submitted_at, true)}</p>
+        {submission.catatan_siswa && <p className="whitespace-pre-wrap break-words text-sm leading-6 text-slate-600">{submission.catatan_siswa}</p>}
+        {(!editing || submission.has_file) && <div className="flex flex-wrap items-center gap-4">
+            {!editing && <Button onClick={onEdit} disabled={editorOpen}>Beri nilai</Button>}
+            <SubmittedFileLink submission={submission} />
+        </div>}
+        {editing && <GradeEditor base={base} target={{ kind: 'tugas', student, activity }} onCancel={onCancel} onSaved={onSaved} />}
+    </article>;
+}
+
 export default function GradesPanel({ kelasMapel, permissions }) {
     const base = `/api/v1/kelas-mapel/${kelasMapel.id}`;
+    const canManage = permissions.manageAcademic && kelasMapel.status === 'aktif';
     const [page, setPage] = useState(1);
+    const [pendingPage, setPendingPage] = useState(1);
     const result = useApiData(`${base}/penilaian?page=${page}`);
+    const pending = useApiData(canManage ? `${base}/pengumpulan/belum-dinilai?page=${pendingPage}` : null);
     const [editor, setEditor] = useState(null);
     const [saved, setSaved] = useState('');
-    const canManage = permissions.manageAcademic && kelasMapel.status === 'aktif';
     const grades = result.data?.data?.data ?? [];
+    const submissions = pending.data?.data;
+
+    function openEditor(value) {
+        setEditor(value);
+        setSaved('');
+    }
+
+    function gradeSaved() {
+        setEditor(null);
+        setSaved('Nilai berhasil disimpan.');
+        setPage(1);
+        setPendingPage(1);
+        result.reload();
+        pending.reload();
+    }
 
     return <div className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-bold text-slate-900">{permissions.isTeacher ? 'Penilaian siswa' : 'Nilai saya'}</h2><p className="mt-1 text-sm text-slate-500">{permissions.isTeacher ? 'Nilai tugas dan ujian yang sudah diberikan kepada siswa.' : 'Lihat nilai dan masukan dari guru untuk aktivitas belajarmu.'}</p></div>{canManage && !editor && <Button onClick={() => { setEditor({ grade: null }); setSaved(''); }}>Tambah nilai</Button>}</div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-bold text-slate-900">{permissions.isTeacher ? 'Penilaian siswa' : 'Nilai saya'}</h2><p className="mt-1 text-sm text-slate-500">{permissions.isTeacher ? 'Periksa pengumpulan tugas dan kelola nilai siswa.' : 'Lihat nilai dan masukan dari guru untuk aktivitas belajarmu.'}</p></div>{canManage && !editor && <Button onClick={() => openEditor({ grade: null })}>Tambah nilai</Button>}</div>
         <Notice tone="success" message={saved} />
-        {canManage && editor && <GradeEditor key={editor.grade?.id ?? 'new'} base={base} grade={editor.grade} onCancel={() => setEditor(null)} onSaved={() => { setEditor(null); setSaved('Nilai berhasil disimpan.'); setPage(1); result.reload(); }} />}
+        {canManage && editor && !editor.submissionId && <GradeEditor key={editor.grade?.id ?? 'new'} base={base} grade={editor.grade} onCancel={() => setEditor(null)} onSaved={gradeSaved} />}
+        {canManage && <section className="space-y-4" aria-labelledby="pending-submissions-heading">
+            <h3 id="pending-submissions-heading" className="font-bold text-slate-900">Pengumpulan belum dinilai{submissions && ` (${submissions.total})`}</h3>
+            {pending.loading ? <LoadingState /> : pending.error ? <div className="surface space-y-3 p-5"><Notice message={pending.error} /><Button variant="secondary" onClick={pending.reload}>Coba lagi</Button></div> : <>
+                {submissions?.data.length ? submissions.data.map((submission) => <PendingSubmissionCard
+                    key={submission.id} base={base} submission={submission} editing={editor?.submissionId === submission.id} editorOpen={Boolean(editor)}
+                    onEdit={() => openEditor({ submissionId: submission.id })} onCancel={() => setEditor(null)} onSaved={gradeSaved}
+                />) : <p className="surface p-5 text-sm text-slate-500">Belum ada pengumpulan yang menunggu penilaian.</p>}
+                <Pager meta={submissions} onPage={(nextPage) => {
+                    if (editor?.submissionId) setEditor(null);
+                    setPendingPage(nextPage);
+                }} />
+            </>}
+        </section>}
+        {permissions.isTeacher && <h3 className="font-bold text-slate-900">Riwayat nilai</h3>}
         {result.loading ? <LoadingState /> : result.error ? <div className="surface space-y-3 p-5"><Notice message={result.error} /><Button variant="secondary" onClick={result.reload}>Coba lagi</Button></div> : grades.length === 0 ? <EmptyState title="Belum ada nilai" description={permissions.isTeacher ? 'Nilai akan tampil setelah guru menilai tugas atau ujian siswa.' : 'Nilaimu akan muncul di sini setelah guru memberikan penilaian.'} /> : <div className="surface overflow-hidden">
             <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr>{permissions.isTeacher && <th className="px-5 py-4">Siswa</th>}<th className="px-5 py-4">Aktivitas</th><th className="px-5 py-4">Nilai</th><th className="px-5 py-4">Catatan</th><th className="px-5 py-4">Dinilai</th>{canManage && <th className="px-5 py-4"><span className="sr-only">Tindakan</span></th>}</tr></thead><tbody className="divide-y divide-slate-100">{grades.map((grade) => <tr key={grade.id}>
                 {permissions.isTeacher && <td className="px-5 py-4 font-semibold">{grade.siswa?.nama_lengkap ?? 'Siswa'}</td>}
-                <td className="px-5 py-4"><p className="font-semibold">{grade.tugas?.judul ?? grade.ujian?.judul ?? 'Aktivitas'}</p><p className="mt-1 text-xs text-slate-500">{grade.tugas_id ? 'Tugas' : 'Ujian'}</p></td>
+                <td className="px-5 py-4"><p className="font-semibold">{grade.tugas?.judul ?? grade.ujian?.judul ?? 'Aktivitas'}</p><p className="mt-1 text-xs text-slate-500">{grade.tugas?.deleted_at ? 'Tugas diarsipkan' : grade.tugas_id ? 'Tugas' : 'Ujian'}</p></td>
                 <td className="px-5 py-4 text-lg font-bold text-teal-700">{grade.nilai === null ? '—' : Number(grade.nilai).toLocaleString('id-ID', { maximumFractionDigits: 2 })}</td>
                 <td className="min-w-48 max-w-sm whitespace-pre-wrap break-words px-5 py-4 text-slate-500">{grade.catatan || '—'}</td><td className="whitespace-nowrap px-5 py-4 text-xs text-slate-500">{formatDate(grade.dinilai_at, true)}</td>
-                {canManage && <td className="px-5 py-4"><Button variant="secondary" disabled={Boolean(editor)} onClick={() => { setEditor({ grade }); setSaved(''); }}>Edit</Button></td>}
+                {canManage && <td className="px-5 py-4">{!grade.tugas?.deleted_at && grade.siswa?.diterima_di_kelas && <Button variant="secondary" disabled={Boolean(editor)} onClick={() => openEditor({ grade })}>Edit</Button>}</td>}
             </tr>)}</tbody></table></div>
         </div>}
         <Pager meta={result.data?.data} onPage={setPage} />
