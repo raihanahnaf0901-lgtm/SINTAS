@@ -248,7 +248,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
     ::view-transition-group(root) {
-        animation-duration: 260ms;
+        animation-duration: 140ms;
     }
 
     .account-auth-form input[name="password"][type="text"] {

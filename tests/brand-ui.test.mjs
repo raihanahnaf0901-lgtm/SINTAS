@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { after, test } from 'node:test';
 import { createInertiaApp } from '@inertiajs/react';
 import { createElement } from 'react';
@@ -7,11 +8,24 @@ import { createServer } from 'vite';
 
 const server = await createServer({ server: { middlewareMode: true, hmr: false } });
 after(() => server.close());
+
 const { default: Brand } = await server.ssrLoadModule('/resources/js/Components/Brand.jsx');
 const { default: Welcome } = await server.ssrLoadModule('/resources/js/Pages/Welcome.jsx');
 const { default: TeacherDashboard } = await server.ssrLoadModule('/resources/js/Pages/TeacherDashboard.jsx');
 const { default: Login } = await server.ssrLoadModule('/resources/js/Pages/Auth/Login.jsx');
 const { default: Register } = await server.ssrLoadModule('/resources/js/Pages/Auth/Register.jsx');
+
+test('the application head uses the SINTAS browser tab icon', async () => {
+    const [template, icon] = await Promise.all([
+        readFile('resources/views/app.blade.php', 'utf8'),
+        readFile('public/sintas-icon.svg', 'utf8'),
+    ]);
+
+    assert.match(template, /<link rel="icon" type="image\/svg\+xml" href="\/sintas-icon\.svg">/);
+    assert.match(icon, /<svg[^>]*viewBox="368 291 288 288"/);
+    assert.match(icon, /fill="#E8BE41"/);
+    assert.match(icon, /fill="#328E83"/);
+});
 
 test('the compact brand renders a transparent mark and readable identification', () => {
     const standard = renderToStaticMarkup(createElement(Brand));
